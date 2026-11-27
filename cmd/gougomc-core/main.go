@@ -21,7 +21,7 @@ import (
 )
 
 // Version 是当前服务端版本。
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // online 是当前完成登录的玩家数，显示在服务器列表里。
 var online atomic.Int32
@@ -29,12 +29,14 @@ var online atomic.Int32
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	var (
-		addr     = flag.String("addr", ":19132", "RakNet 监听地址")
-		name     = flag.String("name", "GOUGOMC", "服务器列表里显示的名称")
-		subName  = flag.String("sub", "GOUGOMC_CORE", "服务器列表里显示的副标题")
-		max      = flag.Int("max", 20, "服务器列表里显示的最大人数")
-		gameMode = flag.String("gamemode", "Survival", "服务器列表里显示的游戏模式")
-		debug    = flag.Bool("debug", false, "记录每个来自未知地址的数据报，用于排查连接问题")
+		addr      = flag.String("addr", ":19132", "RakNet 监听地址")
+		name      = flag.String("name", "GOUGOMC", "服务器列表里显示的名称")
+		subName   = flag.String("sub", "GOUGOMC_CORE", "服务器列表里显示的副标题")
+		max       = flag.Int("max", 20, "服务器列表里显示的最大人数")
+		gameMode  = flag.String("gamemode", "Survival", "服务器列表里显示的游戏模式")
+		debug     = flag.Bool("debug", false, "记录每个来自未知地址的数据报与 NetherNet 协商细节，用于排查连接问题")
+		identity  = flag.String("identity", "data/nethernet", "NetherNet 身份文件路径前缀（证书与签名密钥，不存在时生成）")
+		anonymous = flag.Bool("allow-anonymous", false, "允许不带身份的 NetherNet 连接")
 	)
 	flag.Parse()
 	log.Printf("GOUGOMC_CORE %s (bedrock %s, protocol %d, %s %s/%s)",
@@ -49,6 +51,17 @@ func main() {
 		listener.SetTraceFunc(log.Printf)
 	}
 	endpoint := nethernet.NewEndpoint(log.Printf)
+	// NetherNet 协商：每个协商单独开一个随机端口的 UDP 套接字，不与上面的 RakNet 端口冲突。
+	nether, err := nethernet.NewListener(*identity, log.Printf)
+	if err != nil {
+		log.Fatalf("加载 NetherNet 身份失败: %v", err)
+	}
+	nether.SetAllowAnonymous(*anonymous)
+	if *debug {
+		nether.SetTraceFunc(log.Printf)
+	}
+	endpoint.SetNegotiate(nether.Negotiate)
+	log.Printf("NetherNet 身份已就绪 证书指纹=%s", nether.Fingerprint())
 	refresh := func() {
 		listener.SetPongData(protocol.PongData(*name, int(online.Load()), *max, listener.ID(), *subName, *gameMode, listener.Port()))
 		endpoint.SetStatus(nethernet.Status{
@@ -68,6 +81,7 @@ func main() {
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 		<-sig
 		listener.Close()
+		nether.Close()
 	}()
 
 	// NetherNet 信令：与 UDP 共用端口号，客户端先探测这里的 HTTP，再决定走哪条通道。
@@ -86,7 +100,7 @@ func main() {
 			IdleTimeout:       30 * time.Second,
 		}
 		go func() {
-			log.Printf("NetherNet 信令监听 %s（SDP 协商尚未实现）", tcpListener.Addr())
+			log.Printf("NetherNet 信令监听 %s（协商到 ICE 为止，DTLS 握手尚未实现）", tcpListener.Addr())
 			if err := httpServer.Serve(tcpListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				log.Printf("NetherNet 信令结束: %v", err)
 			}
