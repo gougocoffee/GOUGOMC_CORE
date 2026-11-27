@@ -206,3 +206,47 @@ func hex(b []byte) string {
 	}
 	return string(s)
 }
+
+func TestStreamCodecNoHeader(t *testing.T) {
+	c := NewStream()
+	pkts := [][]byte{[]byte{0xc1, 0x01, 0x00, 0x00, 0x00, 0x00, 0x08, 0xb1}, []byte{0x01, 0x02, 0x03}}
+	enc, err := c.Encode(pkts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enc[0] == 0xfe {
+		t.Fatalf("流模式不应带 0xfe 批次头: % x", enc[:4])
+	}
+	got, err := c.Decode(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || string(got[0]) != string(pkts[0]) || string(got[1]) != string(pkts[1]) {
+		t.Fatalf("流模式往返不一致: % x", got)
+	}
+	// 真机首包：剩余段数 0 剥离后就是 varint 长度 6 + RequestNetworkSettings。
+	real := []byte{0x06, 0xc1, 0x01, 0x00, 0x00, 0x08, 0xb1}
+	got, err = c.Decode(real)
+	if err != nil || len(got) != 1 || got[0][0] != 0xc1 {
+		t.Fatalf("真机首包解析失败: %v % x", err, got)
+	}
+}
+
+func TestStreamCodecCompressed(t *testing.T) {
+	c := NewStream()
+	if err := c.EnableCompression(Flate, 1); err != nil {
+		t.Fatal(err)
+	}
+	pkts := [][]byte{bytes.Repeat([]byte{0x41}, 4096)}
+	enc, err := c.Encode(pkts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enc[0] == 0xfe {
+		t.Fatal("流模式压缩后也不应带 0xfe 头")
+	}
+	got, err := c.Decode(enc)
+	if err != nil || len(got) != 1 || len(got[0]) != 4096 {
+		t.Fatalf("流模式压缩往返失败: %v", err)
+	}
+}

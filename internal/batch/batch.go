@@ -51,6 +51,7 @@ var (
 type Codec struct {
 	compressed bool
 	threshold  int
+	stream     bool // NetherNet 数据通道没有 0xfe 批次头
 
 	encMu sync.Mutex
 	out   *cipherState
@@ -62,6 +63,12 @@ type Codec struct {
 // New 返回一个既不压缩也不加密的编解码器。
 func New() *Codec {
 	return &Codec{threshold: DefaultThreshold}
+}
+
+// NewStream 返回不带 0xfe 批次头的编解码器，用于 NetherNet 数据通道：
+// 那里每条消息直接是「varint 长度 + 数据包」的批次内容，压缩标记照旧。
+func NewStream() *Codec {
+	return &Codec{threshold: DefaultThreshold, stream: true}
 }
 
 // EnableCompression 让此后编码的批次带上压缩标记，并按算法和阈值压缩。
@@ -121,7 +128,9 @@ func (c *Codec) Encode(packets [][]byte) ([]byte, error) {
 	defer c.encMu.Unlock()
 
 	buf := make([]byte, 0, 512)
-	buf = append(buf, headerByte)
+	if !c.stream {
+		buf = append(buf, headerByte)
+	}
 	mark := -1
 	if c.compressed {
 		mark = len(buf)
@@ -156,10 +165,18 @@ func (c *Codec) Encode(packets [][]byte) ([]byte, error) {
 // Decode 解析传输层交上来的一个批次，返回其中的数据包。返回的切片引用 data。
 // 注意：启用加密后，解密会就地改写 data，调用方不应在 Decode 之后继续使用它。
 func (c *Codec) Decode(data []byte) ([][]byte, error) {
-	if len(data) == 0 || data[0] != headerByte {
-		return nil, ErrHeader
+	var body []byte
+	if c.stream {
+		if len(data) == 0 {
+			return nil, nil
+		}
+		body = data
+	} else {
+		if len(data) == 0 || data[0] != headerByte {
+			return nil, ErrHeader
+		}
+		body = data[1:]
 	}
-	body := data[1:]
 
 	c.decMu.Lock()
 	defer c.decMu.Unlock()

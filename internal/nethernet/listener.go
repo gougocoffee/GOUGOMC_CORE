@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"gougomc/core/internal/server"
 )
 
 // Listener 接收客户端的 NetherNet 协商。每个协商单独开一个随机端口的 UDP 套接字，
@@ -116,6 +118,7 @@ func (l *Listener) Negotiate(networkID string, offerBytes []byte) ([]byte, error
 	}
 	p.dtls = newDTLSServer(l.identity.dtlsKey, l.identity.dtlsCert, offer.Fingerprint, p.tracef)
 	p.sctp = newSCTPAssoc(5000, p.tracef)
+	p.reliableStream = -1
 	answer, err := encodeAnswer(p.local)
 	if err != nil {
 		conn.Close()
@@ -179,6 +182,11 @@ type Peer struct {
 
 	// DTLS 握手与记录层状态，只在 serve 读循环里访问。
 	sctp            *sctpAssoc
+	reliableStream  int // 可靠数据通道的流编号，-1 表示还没打开
+	inbox           chan []byte
+	asm             []byte     // 可靠通道分段重组缓冲（仅读循环触碰）
+	asmRemaining    int        // 上一段承诺的剩余段数
+	sendMu          sync.Mutex // 保护 sctp 与 dtlsSend：读循环和登录 goroutine 都会发
 	dtls            *dtlsServer
 	dtlsSend        dtlsWriteState
 	dtlsRecv        dtlsReadState
@@ -343,7 +351,7 @@ func (p *Peer) handleDTLS(b []byte, from *net.UDPAddr) {
 		return
 	}
 	if p.dtls.Established() && p.dtlsEstablished.CompareAndSwap(false, true) {
-		p.listener.logf("NetherNet DTLS 握手完成 %s 客户端=%s（SCTP 数据通道尚未实现）", p.LocalAddr(), from)
+		p.listener.logf("NetherNet DTLS 握手完成 %s 客户端=%s（进入 SCTP 数据通道阶段）", p.LocalAddr(), from)
 	}
 	for _, a := range app {
 		p.handleSCTP(a, from)
@@ -352,6 +360,8 @@ func (p *Peer) handleDTLS(b []byte, from *net.UDPAddr) {
 
 // handleSCTP 把 DTLS 解密出的应用数据交给 SCTP 关联，回包再经 DTLS 加密发回。
 func (p *Peer) handleSCTP(a []byte, from *net.UDPAddr) {
+	p.sendMu.Lock()
+	defer p.sendMu.Unlock()
 	var sout [][]byte
 	msgs, err := p.sctp.handle(a, &sout)
 	p.sctp.retransmit(time.Now(), &sout)
@@ -377,6 +387,14 @@ func (p *Peer) handleSCTP(a []byte, from *net.UDPAddr) {
 
 // sendSCTP 把一条用户消息经 SCTP/DCEP 通道发出（当前用于 DCEP 应答）。
 func (p *Peer) sendSCTP(stream uint16, ppid uint32, data []byte, from *net.UDPAddr) {
+	p.sendMu.Lock()
+	defer p.sendMu.Unlock()
+	p.sendSCTPLocked(stream, ppid, data, from)
+}
+
+// sendSCTPLocked 是 sendSCTP 的无锁内核，供已持有 sendMu 的读循环调用。
+// Go 的互斥锁不可重入：读循环里再调 sendSCTP 会自己锁死自己。
+func (p *Peer) sendSCTPLocked(stream uint16, ppid uint32, data []byte, from *net.UDPAddr) {
 	var sout [][]byte
 	p.sctp.send(stream, ppid, data, &sout)
 	for _, pkt := range sout {
@@ -402,9 +420,14 @@ func (p *Peer) handleChannelMessage(m SCTPMessage, from *net.UDPAddr) {
 				return
 			}
 			p.sctp.channels[m.Stream] = ch
-			p.listener.logf("NetherNet 数据通道已打开 %s 流=%d 标签=%q 类型=%d（游戏包接入尚未实现）",
+			p.listener.logf("NetherNet 数据通道已打开 %s 流=%d 标签=%q 类型=%d",
 				p.LocalAddr(), m.Stream, ch.Label, ch.ChannelType)
-			p.sendSCTP(m.Stream, sctpPPIDDCEP, []byte{dcepAck}, from)
+			p.sendSCTPLocked(m.Stream, sctpPPIDDCEP, []byte{dcepAck}, from)
+			if ch.Label == "ReliableDataChannel" && p.reliableStream < 0 {
+				p.reliableStream = int(m.Stream)
+				p.inbox = make(chan []byte, 256)
+				go p.serveSession()
+			}
 		}
 		return
 	}
@@ -414,6 +437,133 @@ func (p *Peer) handleChannelMessage(m SCTPMessage, from *net.UDPAddr) {
 		label = ch.Label
 	}
 	p.tracef("数据通道消息 %s 流=%d 标签=%q PPID=%d 长度=%d 头部=% x", from, m.Stream, label, m.PPID, len(m.Data), m.Data[:min(len(m.Data), 48)])
+	if int(m.Stream) == p.reliableStream && p.inbox != nil {
+		p.feedReliable(m.Data)
+	}
+}
+
+// feedReliable 按「剩余段数」重组可靠通道消息：每段首字节是剩余段数，
+// 从 总段数-1 递减到 0（最后一段）。重组完整后才交给登录流程。
+func (p *Peer) feedReliable(b []byte) {
+	if len(b) == 0 {
+		p.tracef("可靠通道空消息，丢弃")
+		return
+	}
+	rem := int(b[0])
+	if p.asmRemaining > 0 && rem != p.asmRemaining-1 {
+		p.tracef("可靠通道段数不连续：期望 %d 实得 %d，丢弃整条消息", p.asmRemaining-1, rem)
+		p.asm, p.asmRemaining = nil, 0
+		return
+	}
+	p.asm = append(p.asm, b[1:]...)
+	if rem > 0 {
+		p.asmRemaining = rem
+		return
+	}
+	data := p.asm
+	p.asm, p.asmRemaining = nil, 0
+	select {
+	case p.inbox <- data:
+	default:
+		p.tracef("可靠通道收件箱已满，丢弃 %d 字节", len(data))
+	}
+}
+
+// serveSession 把可靠数据通道桥接到入服流程：登录、加密握手，然后持续读包。
+func (p *Peer) serveSession() {
+	t := &channelTransport{p: p}
+	s, err := server.Login(t, p.listener.logf)
+	if err != nil {
+		p.listener.logf("NetherNet 登录失败 %s: %v", p.LocalAddr(), err)
+		p.close("登录失败: " + err.Error())
+		return
+	}
+	id := s.Identity
+	auth := "离线"
+	switch {
+	case id.Authenticated:
+		auth = "Xbox Live 已验证"
+	case id.Unverified:
+		auth = "新式令牌，未校验"
+	}
+	p.listener.logf("NetherNet 登录成功 %s 名称=%q XUID=%q 身份=%s 认证=%s 设备=%d 版本=%s",
+		p.LocalAddr(), id.DisplayName, id.XUID, id.UUID, auth, s.Client.DeviceOS, s.Client.GameVersion)
+	if err := s.Serve(); err != nil {
+		p.listener.logf("NetherNet 会话结束 %s: %v", p.LocalAddr(), err)
+	}
+	p.close("会话结束")
+}
+
+// channelTransport 把可靠数据通道适配成入服流程要的 Transport。
+type channelTransport struct {
+	p *Peer
+}
+
+func (t *channelTransport) ReadPacket() ([]byte, error) {
+	timer := time.NewTimer(server.LoginTimeout + 5*time.Second)
+	defer timer.Stop()
+	select {
+	case b := <-t.p.inbox:
+		return b, nil
+	case <-t.p.closed:
+		return nil, errors.New("连接已关闭")
+	case <-timer.C:
+		return nil, errors.New("可靠通道读超时")
+	}
+}
+
+func (t *channelTransport) WritePacket(b []byte) error {
+	remote := t.p.remote.Load()
+	if remote == nil {
+		return errors.New("还没有确认的客户端地址")
+	}
+	segs, err := segmentForChannel(b, channelSegmentSize)
+	if err != nil {
+		return err
+	}
+	for _, seg := range segs {
+		t.p.sendSCTP(uint16(t.p.reliableStream), sctpPPIDBinary, seg, remote)
+	}
+	return nil
+}
+
+// BatchHeader 返回 nil：NetherNet 通道上的批次没有 0xfe 头。
+func (t *channelTransport) BatchHeader() []byte { return nil }
+
+// DisableEncryption 报告 true：DTLS 已加密，不做 Minecraft 层加密握手。
+func (t *channelTransport) DisableEncryption() bool { return true }
+
+// channelSegmentSize 是单个通道分段的载荷上限，取保守值，远小于 SCTP 消息上限。
+const channelSegmentSize = 10000
+
+// segmentForChannel 把批次内容切成通道分段：每段前置 uint8 剩余段数，
+// 从 总段数-1 递减到 0，与 vanilla 客户端的重组规则一致。
+func segmentForChannel(b []byte, segSize int) ([][]byte, error) {
+	if len(b) == 0 {
+		return nil, errors.New("空批次")
+	}
+	total := (len(b)-1)/segSize + 1
+	if total > 255 {
+		return nil, fmt.Errorf("批次过大：%d 字节需要 %d 段（上限 255）", len(b), total)
+	}
+	out := make([][]byte, 0, total)
+	remaining := total - 1
+	for i := 0; i < len(b); i += segSize {
+		frag := b[i:min(len(b), i+segSize)]
+		seg := make([]byte, 0, len(frag)+1)
+		seg = append(seg, byte(remaining))
+		seg = append(seg, frag...)
+		out = append(out, seg)
+		remaining--
+	}
+	return out, nil
+}
+
+func (t *channelTransport) RemoteAddr() net.Addr {
+	if r := t.p.remote.Load(); r != nil {
+		return r
+	}
+	return t.p.LocalAddr()
 }
 
 // isDTLSRecord 判断数据报是不是 DTLS 记录层报文。

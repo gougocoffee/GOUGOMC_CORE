@@ -63,6 +63,9 @@ type Session struct {
 
 	// pending 是当前批次里尚未处理的数据包。
 	pending [][]byte
+
+	// noEncryption 表示传输层自带加密（如 NetherNet 的 DTLS），不做 Minecraft 层加密握手。
+	noEncryption bool
 }
 
 // Login 在 conn 上执行登录流程，成功后返回会话。logf 可以为 nil。
@@ -70,7 +73,14 @@ func Login(conn Transport, logf func(string, ...any)) (*Session, error) {
 	if logf == nil {
 		logf = func(string, ...any) {}
 	}
-	s := &Session{conn: conn, codec: batch.New(), logf: logf, remote: conn.RemoteAddr()}
+	codec := batch.New()
+	if bf, ok := conn.(interface{ BatchHeader() []byte }); ok && bf.BatchHeader() == nil {
+		codec = batch.NewStream()
+	}
+	s := &Session{conn: conn, codec: codec, logf: logf, remote: conn.RemoteAddr()}
+	if de, ok := conn.(interface{ DisableEncryption() bool }); ok && de.DisableEncryption() {
+		s.noEncryption = true
+	}
 	deadline := time.Now().Add(LoginTimeout)
 
 	stage := "请求网络设置"
@@ -102,6 +112,12 @@ func Login(conn Transport, logf func(string, ...any)) (*Session, error) {
 			}
 			if err := s.handleLogin(body); err != nil {
 				return nil, err
+			}
+			if s.noEncryption {
+				if err := s.send(packetPlayStatus, beInt32(statusLoginSuccess)); err != nil {
+					return nil, err
+				}
+				return s, nil
 			}
 			stage = "加密握手"
 		case "加密握手":
@@ -163,23 +179,25 @@ func (s *Session) handleLogin(body []byte) error {
 		return fmt.Errorf("登录: 解析登录请求: %w", err)
 	}
 
-	handshake, err := login.NewHandshake()
-	if err != nil {
-		return fmt.Errorf("登录: %w", err)
+	if !s.noEncryption {
+		handshake, err := login.NewHandshake()
+		if err != nil {
+			return fmt.Errorf("登录: %w", err)
+		}
+		token, err := handshake.Token()
+		if err != nil {
+			return fmt.Errorf("登录: 生成握手令牌: %w", err)
+		}
+		// 握手包必须以明文发出，之后才启用加密。
+		if err := s.send(packetServerToClientHandshake, wire.PutString(nil, token)); err != nil {
+			return fmt.Errorf("登录: 发送加密握手: %w", err)
+		}
+		key, err := handshake.Key(result.PublicKey)
+		if err != nil {
+			return fmt.Errorf("登录: %w", err)
+		}
+		s.codec.EnableEncryption(key)
 	}
-	token, err := handshake.Token()
-	if err != nil {
-		return fmt.Errorf("登录: 生成握手令牌: %w", err)
-	}
-	// 握手包必须以明文发出，之后才启用加密。
-	if err := s.send(packetServerToClientHandshake, wire.PutString(nil, token)); err != nil {
-		return fmt.Errorf("登录: 发送加密握手: %w", err)
-	}
-	key, err := handshake.Key(result.PublicKey)
-	if err != nil {
-		return fmt.Errorf("登录: %w", err)
-	}
-	s.codec.EnableEncryption(key)
 	s.Identity, s.Client = result.Identity, result.Client
 	return nil
 }
