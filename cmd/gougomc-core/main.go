@@ -21,7 +21,7 @@ import (
 )
 
 // Version 是当前服务端版本。
-const Version = "0.5.0"
+const Version = "0.5.1"
 
 // online 是当前完成登录的玩家数，显示在服务器列表里。
 var online atomic.Int32

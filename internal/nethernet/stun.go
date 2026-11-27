@@ -12,6 +12,8 @@ import (
 // 并在应答里告诉对方它看到的来源地址。
 const (
 	stunMagic uint32 = 0x2112a442
+	// 指纹的 CRC-32 异或的是 ASCII 的 "STUN"，不是魔术字（RFC 5389 第 15.5 节）。
+	stunFingerprintXOR uint32 = 0x5354554e
 
 	stunBindingRequest uint16 = 0x0001
 	stunBindingSuccess uint16 = 0x0101
@@ -22,9 +24,10 @@ const (
 	attrXORMappedAddress uint16 = 0x0020
 	attrPriority         uint16 = 0x0024
 	attrUseCandidate     uint16 = 0x0025
-	attrFingerprint      uint16 = 0x8022
-	attrICEControlled    uint16 = 0x8029
-	attrICEControlling   uint16 = 0x802a
+	// 0x8022 是 SOFTWARE，不要和它混：客户端靠 0x8028 找指纹，编号错了应答就被当成没有指纹而丢弃。
+	attrFingerprint    uint16 = 0x8028
+	attrICEControlled  uint16 = 0x8029
+	attrICEControlling uint16 = 0x802a
 )
 
 // stunMessage 是一条解析后的 STUN 消息。attrs 保存各属性的值（已去掉填充）；
@@ -94,7 +97,7 @@ func (m stunMessage) checkIntegrity(b []byte, key []byte) bool {
 	return hmac.Equal(got.Sum(nil), mac)
 }
 
-// checkFingerprint 校验 FINGERPRINT（CRC-32 异或魔术字）。返回是否带有该属性、以及校验是否通过。
+// checkFingerprint 校验 FINGERPRINT（CRC-32 异或 0x5354554e）。返回是否带有该属性、以及校验是否通过。
 func (m stunMessage) checkFingerprint(b []byte) (present, ok bool) {
 	if m.fingerprintAt < 0 {
 		return false, false
@@ -105,7 +108,7 @@ func (m stunMessage) checkFingerprint(b []byte) (present, ok bool) {
 	}
 	scratch := append([]byte(nil), b[:m.fingerprintAt]...)
 	binary.BigEndian.PutUint16(scratch[2:4], uint16(m.fingerprintAt+8-20))
-	return true, binary.BigEndian.Uint32(v) == crc32.ChecksumIEEE(scratch)^stunMagic
+	return true, binary.BigEndian.Uint32(v) == crc32.ChecksumIEEE(scratch)^stunFingerprintXOR
 }
 
 // stunBuilder 按顺序追加属性，最后补上完整性校验与指纹。
@@ -145,7 +148,7 @@ func (s *stunBuilder) finish(typ uint16, txid [12]byte, key []byte) []byte {
 	}
 	// 指纹同理，头部长度要算到指纹属性末尾。
 	binary.BigEndian.PutUint16(s.buf[2:4], uint16(len(s.buf)+8-20))
-	fp := crc32.ChecksumIEEE(s.buf) ^ stunMagic
+	fp := crc32.ChecksumIEEE(s.buf) ^ stunFingerprintXOR
 	var v [4]byte
 	binary.BigEndian.PutUint32(v[:], fp)
 	s.attr(attrFingerprint, v[:])
