@@ -29,6 +29,7 @@ func main() {
 		subName  = flag.String("sub", "GOUGOMC_CORE", "服务器列表里显示的副标题")
 		max      = flag.Int("max", 20, "服务器列表里显示的最大人数")
 		gameMode = flag.String("gamemode", "Survival", "服务器列表里显示的游戏模式")
+		debug    = flag.Bool("debug", false, "记录每个来自未知地址的数据报，用于排查连接问题")
 	)
 	flag.Parse()
 	log.Printf("GOUGOMC_CORE %s (bedrock %s, protocol %d, %s %s/%s)",
@@ -39,6 +40,9 @@ func main() {
 		log.Fatalf("监听 %s 失败: %v", *addr, err)
 	}
 	listener.SetLogFunc(log.Printf)
+	if *debug {
+		listener.SetTraceFunc(log.Printf)
+	}
 	refresh := func() {
 		listener.SetPongData(protocol.PongData(*name, int(online.Load()), *max, listener.ID(), *subName, *gameMode, listener.Port()))
 	}

@@ -19,7 +19,8 @@ type Listener struct {
 	guid   int64
 	logf   func(string, ...any)
 
-	pong atomic.Pointer[[]byte]
+	pong  atomic.Pointer[[]byte]
+	trace atomic.Pointer[func(string, ...any)]
 
 	mu       sync.RWMutex
 	conns    map[netip.AddrPort]*Conn
@@ -61,6 +62,15 @@ func (l *Listener) SetLogFunc(f func(string, ...any)) {
 func (l *Listener) SetPongData(data []byte) {
 	own := append([]byte(nil), data...)
 	l.pong.Store(&own)
+}
+
+// SetTraceFunc 设置调试输出函数：每个来自未知地址的数据报都会经它记录一次。传 nil 关闭。
+func (l *Listener) SetTraceFunc(f func(string, ...any)) {
+	if f == nil {
+		l.trace.Store(nil)
+		return
+	}
+	l.trace.Store(&f)
 }
 
 // ID 返回服务器的 GUID。
@@ -155,6 +165,9 @@ func (l *Listener) serve() {
 func (l *Listener) handleUnconnected(b []byte, from *net.UDPAddr, key netip.AddrPort) {
 	if len(b) == 0 {
 		return
+	}
+	if trace := l.trace.Load(); trace != nil {
+		(*trace)("%s 未连接报文 id=0x%02x 长度=%d 头部=% x", from, b[0], len(b), b[:min(len(b), 24)])
 	}
 	switch b[0] {
 	case idUnconnectedPing, idUnconnectedPingOpenConnections:
