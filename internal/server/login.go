@@ -204,6 +204,9 @@ func (s *Session) handleLogin(body []byte) error {
 
 // Serve 在登录完成后持续读取客户端发来的数据包并记录。入服的后续步骤尚未实现。
 func (s *Session) Serve() error {
+	if err := s.negotiateResourcePacks(); err != nil {
+		return err
+	}
 	seen := map[uint32]bool{}
 	for {
 		id, _, err := s.next()
