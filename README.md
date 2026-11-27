@@ -13,7 +13,7 @@ GOUGOMC_CORE 是一个用 Go 编写的 Minecraft 基岩版服务端核心，目�
 - 解析登录请求（离线自签证书链、Xbox Live 三段证书链、1.26.10 起的新式多人令牌），从中取出玩家身份与客户端信息。
 - 完成加密握手（ECDH P-384 + AES-256-CTR，带逐批次校验），向客户端报告登录成功。
 
-已实现 NetherNet 的协商前半段，全部只用标准库：HTTP 信令、SDP 提议解析与应答、客户端与服务端的身份断言（ES384 指纹签名）、STUN 绑定应答（ICE）。DTLS 握手、SCTP 与数据通道尚未实现：此时客户端能完成 ICE，但握手没有回应，进不了世界。
+已实现 NetherNet 到 DTLS 为止，全部只用标准库：HTTP 信令、SDP 提议解析与应答、客户端与服务端的身份断言（ES384 指纹签名）、STUN 绑定应答（ICE-lite）、DTLS 1.2 被动方握手（ECDHE_ECDSA + AES-128-GCM，扩展主密钥，客户端证书指纹绑定）。STUN 以 RFC 5769 官方样本为准，DTLS 的 PRF 与记录层有独立算出的已知答案测试，并曾用仓库外的独立 DTLS 对端完成整条握手与加密应用数据收发。SCTP 与数据通道尚未实现：此时客户端能完成 DTLS 握手，但数据通道没有回应，进不了世界。
 
 STUN 的解析与应答以规范 RFC 5769 的官方样本为准（见 `stun_test.go`），并另用独立实现做过对端检验。
 
@@ -25,7 +25,7 @@ STUN 的解析与应答以规范 RFC 5769 的官方样本为准（见 `stun_test
 ## 功能计划
 
 - [x] RakNet 传输层：UDP 路由、MTU 协商、可靠性、分片重组、重传
-- [ ] RakNet 传输层：NetherNet（TCP）通道（HTTP 信令、SDP、身份断言、STUN/ICE 已完成；DTLS 握手、SCTP、数据通道未完成）
+- [ ] RakNet 传输层：NetherNet（TCP）通道（HTTP 信令、SDP、身份断言、STUN/ICE、DTLS 1.2 握手已完成；SCTP、数据通道未完成）
 - [x] 传输加密（ECDH P-384 + AES）与登录链解析
 - [x] 游戏包成帧：压缩（flate）与加密校验
 - [ ] 新式多人令牌的在线身份校验

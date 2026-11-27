@@ -51,7 +51,7 @@ func (l *Listener) Fingerprint() string { return l.identity.fingerprint() }
 
 // Negotiate 处理客户端的 SDP 提议，返回 SDP 应答。networkID 是信令路径里的网络编号，只用于日志。
 //
-// 目前完成到 ICE 为止：客户端的绑定请求会得到应答，之后的 DTLS 握手会被记录下来，尚未处理。
+// 目前完成到 DTLS 握手为止：ICE 打通后被动完成 DTLS 1.2 握手；SCTP 数据通道尚未实现。
 func (l *Listener) Negotiate(networkID string, offerBytes []byte) ([]byte, error) {
 	offer, err := ParseOffer(offerBytes)
 	if err != nil {
@@ -114,6 +114,7 @@ func (l *Listener) Negotiate(networkID string, offerBytes []byte) ([]byte, error
 			Identity:    attribute,
 		},
 	}
+	p.dtls = newDTLSServer(l.identity.dtlsKey, l.identity.dtlsCert, offer.Fingerprint, p.tracef)
 	answer, err := encodeAnswer(p.local)
 	if err != nil {
 		conn.Close()
@@ -174,6 +175,12 @@ type Peer struct {
 	// remote 是经 ICE 绑定请求确认的客户端地址，此后的数据只认这个来源。
 	remote      atomic.Pointer[net.UDPAddr]
 	dtlsStarted atomic.Bool
+
+	// DTLS 握手与记录层状态，只在 serve 读循环里访问。
+	dtls            *dtlsServer
+	dtlsSend        dtlsWriteState
+	dtlsRecv        dtlsReadState
+	dtlsEstablished atomic.Bool
 
 	closeOnce   sync.Once
 	closeReason atomic.Value // string
@@ -241,8 +248,12 @@ func (p *Peer) expire() {
 		return
 	case <-timer.C:
 	}
-	if !p.dtlsStarted.Load() {
-		p.close(fmt.Sprintf("DTLS 超时：ICE 打通后 %d 秒内客户端没有开始握手", int(dtlsTimeout/time.Second)))
+	if !p.dtlsEstablished.Load() {
+		if !p.dtlsStarted.Load() {
+			p.close(fmt.Sprintf("DTLS 超时：ICE 打通后 %d 秒内客户端没有开始握手", int(dtlsTimeout/time.Second)))
+		} else {
+			p.close(fmt.Sprintf("DTLS 超时：握手开始后 %d 秒内没有完成", int(dtlsTimeout/time.Second)))
+		}
 	}
 }
 
@@ -310,13 +321,31 @@ func (p *Peer) handleSTUN(b []byte, from *net.UDPAddr) {
 	}
 }
 
-// handleDTLS 处理来自已确认地址的 DTLS 记录。握手尚未实现，这里只记录。
+// handleDTLS 处理来自已确认地址的 DTLS 记录：驱动握手状态机，把要回的数据报发回去。
 func (p *Peer) handleDTLS(b []byte, from *net.UDPAddr) {
 	if p.dtlsStarted.CompareAndSwap(false, true) {
 		p.listener.logf("NetherNet 客户端开始 DTLS 握手 %s 客户端=%s 首个记录 类型=%d 长度=%d",
 			p.LocalAddr(), from, b[0], len(b))
 	}
-	p.tracef("DTLS 记录 %s 类型=%d 版本=%x 长度=%d 头部=% x", from, b[0], b[1:3], len(b), b[:min(len(b), 64)])
+	var out [][]byte
+	app, err := p.dtls.handle(b, &p.dtlsSend, &p.dtlsRecv, &out)
+	for _, pkt := range out {
+		p.tracef("发出 DTLS 数据报 %s 长度=%d 头=% x", from, len(pkt), pkt[:min(len(pkt), 16)])
+		if _, werr := p.conn.WriteTo(pkt, from); werr != nil {
+			p.close("发送 DTLS 数据报失败: " + werr.Error())
+			return
+		}
+	}
+	if err != nil {
+		p.close(err.Error())
+		return
+	}
+	if p.dtls.Established() && p.dtlsEstablished.CompareAndSwap(false, true) {
+		p.listener.logf("NetherNet DTLS 握手完成 %s 客户端=%s（SCTP 数据通道尚未实现）", p.LocalAddr(), from)
+	}
+	for _, a := range app {
+		p.tracef("DTLS 应用数据 %s 长度=%d 头部=% x", from, len(a), a[:min(len(a), 48)])
+	}
 }
 
 // isDTLSRecord 判断数据报是不是 DTLS 记录层报文。
