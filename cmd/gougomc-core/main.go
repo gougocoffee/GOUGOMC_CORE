@@ -2,21 +2,26 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"log"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"runtime"
 	"sync/atomic"
 	"syscall"
+	"time"
 
+	"gougomc/core/internal/nethernet"
 	"gougomc/core/internal/protocol"
 	"gougomc/core/internal/server"
 	"gougomc/core/internal/transport/raknet"
 )
 
 // Version 是当前服务端版本。
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // online 是当前完成登录的玩家数，显示在服务器列表里。
 var online atomic.Int32
@@ -43,8 +48,18 @@ func main() {
 	if *debug {
 		listener.SetTraceFunc(log.Printf)
 	}
+	endpoint := nethernet.NewEndpoint(log.Printf)
 	refresh := func() {
 		listener.SetPongData(protocol.PongData(*name, int(online.Load()), *max, listener.ID(), *subName, *gameMode, listener.Port()))
+		endpoint.SetStatus(nethernet.Status{
+			ServerName:     *name,
+			Protocol:       protocol.CurrentProtocol,
+			Version:        protocol.CurrentVersion,
+			LevelName:      *subName,
+			PlayerCount:    int(online.Load()),
+			MaxPlayerCount: *max,
+			GameType:       nethernet.GameType(*gameMode),
+		})
 	}
 	refresh()
 
@@ -54,6 +69,29 @@ func main() {
 		<-sig
 		listener.Close()
 	}()
+
+	// NetherNet 信令：与 UDP 共用端口号，客户端先探测这里的 HTTP，再决定走哪条通道。
+	tcpAddr, err := net.ResolveTCPAddr("tcp", listener.Addr().String())
+	if err != nil {
+		log.Fatalf("解析 TCP 地址 %s 失败: %v", listener.Addr(), err)
+	}
+	tcpListener, err := net.ListenTCP("tcp", tcpAddr)
+	if err != nil {
+		log.Printf("NetherNet 信令未启动（监听 %s 失败: %v），客户端可能无法连接", tcpAddr, err)
+	} else {
+		httpServer := &http.Server{
+			Handler:           endpoint.Handler(),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			IdleTimeout:       30 * time.Second,
+		}
+		go func() {
+			log.Printf("NetherNet 信令监听 %s（SDP 协商尚未实现）", tcpListener.Addr())
+			if err := httpServer.Serve(tcpListener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				log.Printf("NetherNet 信令结束: %v", err)
+			}
+		}()
+	}
 
 	log.Printf("监听 %s（已支持登录与加密，进入世界尚未实现）", listener.Addr())
 	for {
