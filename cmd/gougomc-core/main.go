@@ -11,13 +11,14 @@ import (
 	"syscall"
 
 	"gougomc/core/internal/protocol"
+	"gougomc/core/internal/server"
 	"gougomc/core/internal/transport/raknet"
 )
 
 // Version 是当前服务端版本。
-const Version = "0.2.0"
+const Version = "0.3.0"
 
-// online 是当前完成 RakNet 握手的连接数，显示在服务器列表里。
+// online 是当前完成登录的玩家数，显示在服务器列表里。
 var online atomic.Int32
 
 func main() {
@@ -50,7 +51,7 @@ func main() {
 		listener.Close()
 	}()
 
-	log.Printf("监听 %s（当前只有 RakNet 传输层，入服流程尚未实现）", listener.Addr())
+	log.Printf("监听 %s（已支持登录与加密，进入世界尚未实现）", listener.Addr())
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -65,7 +66,7 @@ func main() {
 	}
 }
 
-// handle 在一条连接上循环读取上层数据包。传输层之上的入服流程尚未实现，这里只做记录。
+// handle 在一条连接上完成登录，然后持续读取客户端的数据包。进入世界尚未实现。
 func handle(conn *raknet.Conn, onClosed func()) {
 	remote := conn.RemoteAddr()
 	log.Printf("连接建立 %s guid=%d mtu=%d", remote, conn.ID(), conn.MTU())
@@ -74,19 +75,22 @@ func handle(conn *raknet.Conn, onClosed func()) {
 		onClosed()
 		log.Printf("连接断开 %s", remote)
 	}()
-	for {
-		b, err := conn.ReadPacket()
-		if err != nil {
-			return
-		}
-		log.Printf("收到上层包 %s id=0x%02x 长度=%d 头部=% x", remote, b[0], len(b), head(b))
+	s, err := server.Login(conn, log.Printf)
+	if err != nil {
+		log.Printf("登录失败 %s: %v", remote, err)
+		return
 	}
-}
-
-// head 返回包的前 24 字节，用于日志。
-func head(b []byte) []byte {
-	if len(b) > 24 {
-		return b[:24]
+	id := s.Identity
+	auth := "离线"
+	switch {
+	case id.Authenticated:
+		auth = "Xbox Live 已验证"
+	case id.Unverified:
+		auth = "新式令牌，未校验"
 	}
-	return b
+	log.Printf("登录成功 %s 名称=%q XUID=%q 身份=%s 认证=%s 设备=%d 版本=%s 地址=%q",
+		remote, id.DisplayName, id.XUID, id.UUID, auth, s.Client.DeviceOS, s.Client.GameVersion, s.Client.ServerAddress)
+	if err := s.Serve(); err != nil {
+		log.Printf("会话结束 %s: %v", remote, err)
+	}
 }

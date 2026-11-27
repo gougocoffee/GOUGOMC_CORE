@@ -1,0 +1,281 @@
+// Package server 实现传输层之上的入服流程。当前覆盖登录阶段：
+// 协商网络设置、解析登录请求、建立加密，直到向客户端报告登录成功。
+package server
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"time"
+
+	"gougomc/core/internal/batch"
+	"gougomc/core/internal/login"
+	"gougomc/core/internal/protocol"
+	"gougomc/core/internal/wire"
+)
+
+// 登录阶段用到的数据包 ID（1.26.60）。
+const (
+	packetLogin                   = 1
+	packetPlayStatus              = 2
+	packetServerToClientHandshake = 3
+	packetClientToServerHandshake = 4
+	packetDisconnect              = 5
+	packetNetworkSettings         = 143
+	packetRequestNetworkSettings  = 193
+)
+
+// PlayStatus 的状态值。
+const (
+	statusLoginSuccess      int32 = 0
+	statusLoginFailedClient int32 = 1 // 客户端版本过旧
+	statusLoginFailedServer int32 = 2 // 服务端版本过旧
+)
+
+// LoginTimeout 是登录阶段允许的总时长。
+const LoginTimeout = 30 * time.Second
+
+// Transport 是登录流程需要的传输层能力。
+type Transport interface {
+	ReadPacket() ([]byte, error)
+	WritePacket([]byte) error
+	RemoteAddr() net.Addr
+}
+
+// ErrLoginTimeout 表示登录阶段超时。
+var ErrLoginTimeout = errors.New("登录超时")
+
+// ErrUnexpectedPacket 表示客户端发来的包不符合当前阶段。
+var ErrUnexpectedPacket = errors.New("收到了不符合当前阶段的数据包")
+
+// Session 是一条完成登录的连接。
+type Session struct {
+	conn   Transport
+	codec  *batch.Codec
+	logf   func(string, ...any)
+	remote net.Addr
+
+	// Identity 是由登录证书链给出的玩家身份。
+	Identity login.Identity
+	// Client 是客户端自报的信息。
+	Client login.ClientData
+
+	// pending 是当前批次里尚未处理的数据包。
+	pending [][]byte
+}
+
+// Login 在 conn 上执行登录流程，成功后返回会话。logf 可以为 nil。
+func Login(conn Transport, logf func(string, ...any)) (*Session, error) {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
+	s := &Session{conn: conn, codec: batch.New(), logf: logf, remote: conn.RemoteAddr()}
+	deadline := time.Now().Add(LoginTimeout)
+
+	stage := "请求网络设置"
+	for {
+		id, body, err := s.next()
+		if err != nil {
+			return nil, err
+		}
+		if time.Now().After(deadline) {
+			s.send(packetPlayStatus, beInt32(statusLoginFailedClient))
+			return nil, ErrLoginTimeout
+		}
+		if id == packetDisconnect {
+			reason, message := parseDisconnect(body)
+			return nil, fmt.Errorf("客户端在「%s」阶段主动断开（原因 %d）%s", stage, reason, message)
+		}
+		switch stage {
+		case "请求网络设置":
+			if id != packetRequestNetworkSettings {
+				return nil, unexpected(stage, id)
+			}
+			if err := s.handleRequestNetworkSettings(body); err != nil {
+				return nil, err
+			}
+			stage = "登录"
+		case "登录":
+			if id != packetLogin {
+				return nil, unexpected(stage, id)
+			}
+			if err := s.handleLogin(body); err != nil {
+				return nil, err
+			}
+			stage = "加密握手"
+		case "加密握手":
+			if id != packetClientToServerHandshake {
+				return nil, unexpected(stage, id)
+			}
+			if err := s.send(packetPlayStatus, beInt32(statusLoginSuccess)); err != nil {
+				return nil, err
+			}
+			return s, nil
+		}
+	}
+}
+
+// handleRequestNetworkSettings 检查协议版本，回网络设置并从此启用压缩。
+func (s *Session) handleRequestNetworkSettings(body []byte) error {
+	client, rest, err := beInt32From(body)
+	if err != nil || len(rest) != 0 {
+		return fmt.Errorf("请求网络设置: %w", err)
+	}
+	if client != int32(protocol.CurrentProtocol) {
+		status := statusLoginFailedClient
+		if client > int32(protocol.CurrentProtocol) {
+			status = statusLoginFailedServer
+		}
+		_ = s.send(packetPlayStatus, beInt32(status))
+		return fmt.Errorf("协议版本不匹配: 客户端 %d，服务端 %d", client, protocol.CurrentProtocol)
+	}
+	// 压缩阈值 256，算法 flate；客户端限速相关三项关闭。
+	network := make([]byte, 0, 11)
+	network = binary.LittleEndian.AppendUint16(network, batch.DefaultThreshold)
+	network = binary.LittleEndian.AppendUint16(network, batch.Flate)
+	network = append(network, 0, 0)
+	network = binary.LittleEndian.AppendUint32(network, 0)
+	if err := s.send(packetNetworkSettings, network); err != nil {
+		return fmt.Errorf("发送网络设置: %w", err)
+	}
+	// 网络设置本身不压缩，发出之后才启用。
+	return s.codec.EnableCompression(batch.Flate, batch.DefaultThreshold)
+}
+
+// handleLogin 解析登录请求，发送加密握手并启用加密。
+func (s *Session) handleLogin(body []byte) error {
+	client, rest, err := beInt32From(body)
+	if err != nil {
+		return fmt.Errorf("登录: %w", err)
+	}
+	if client != int32(protocol.CurrentProtocol) {
+		_ = s.send(packetPlayStatus, beInt32(statusLoginFailedClient))
+		return fmt.Errorf("登录: 协议版本不匹配: 客户端 %d，服务端 %d", client, protocol.CurrentProtocol)
+	}
+	request, rest, err := wire.Bytes(rest)
+	if err != nil || len(rest) != 0 {
+		return fmt.Errorf("登录: 读取登录请求: %w", err)
+	}
+	result, err := login.Parse(request, time.Now())
+	if err != nil {
+		_ = s.send(packetPlayStatus, beInt32(statusLoginFailedClient))
+		return fmt.Errorf("登录: 解析登录请求: %w", err)
+	}
+
+	handshake, err := login.NewHandshake()
+	if err != nil {
+		return fmt.Errorf("登录: %w", err)
+	}
+	token, err := handshake.Token()
+	if err != nil {
+		return fmt.Errorf("登录: 生成握手令牌: %w", err)
+	}
+	// 握手包必须以明文发出，之后才启用加密。
+	if err := s.send(packetServerToClientHandshake, wire.PutString(nil, token)); err != nil {
+		return fmt.Errorf("登录: 发送加密握手: %w", err)
+	}
+	key, err := handshake.Key(result.PublicKey)
+	if err != nil {
+		return fmt.Errorf("登录: %w", err)
+	}
+	s.codec.EnableEncryption(key)
+	s.Identity, s.Client = result.Identity, result.Client
+	return nil
+}
+
+// Serve 在登录完成后持续读取客户端发来的数据包并记录。入服的后续步骤尚未实现。
+func (s *Session) Serve() error {
+	seen := map[uint32]bool{}
+	for {
+		id, _, err := s.next()
+		if err != nil {
+			return err
+		}
+		if id == packetDisconnect {
+			return nil
+		}
+		if !seen[id] {
+			seen[id] = true
+			s.logf("%s 登录后的数据包 id=%d（后续步骤尚未实现）", s.remote, id)
+		}
+	}
+}
+
+// RemoteAddr 返回对端地址。
+func (s *Session) RemoteAddr() net.Addr { return s.remote }
+
+// Close 关闭底层连接。
+func (s *Session) Close() error {
+	if c, ok := s.conn.(interface{ Close() error }); ok {
+		return c.Close()
+	}
+	return nil
+}
+
+// next 返回下一个数据包的 ID 和负载。当前批次读完后才从传输层读取下一个批次。
+func (s *Session) next() (uint32, []byte, error) {
+	for len(s.pending) == 0 {
+		data, err := s.conn.ReadPacket()
+		if err != nil {
+			return 0, nil, err
+		}
+		if s.pending, err = s.codec.Decode(data); err != nil {
+			return 0, nil, fmt.Errorf("解析批次: %w", err)
+		}
+	}
+	p := s.pending[0]
+	s.pending = s.pending[1:]
+	id, sender, target, body, err := wire.Header(p)
+	if err != nil {
+		return 0, nil, err
+	}
+	if sender != 0 || target != 0 {
+		return 0, nil, fmt.Errorf("登录阶段的子客户端编号不为零: 发送方 %d，接收方 %d", sender, target)
+	}
+	return id, body, nil
+}
+
+// send 把一个数据包单独装进批次发出去。
+func (s *Session) send(id uint32, body []byte) error {
+	p := wire.PutHeader(nil, id, 0, 0)
+	data, err := s.codec.Encode([][]byte{append(p, body...)})
+	if err != nil {
+		return err
+	}
+	return s.conn.WritePacket(data)
+}
+
+func beInt32(v int32) []byte {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], uint32(v))
+	return b[:]
+}
+
+func beInt32From(b []byte) (int32, []byte, error) {
+	if len(b) < 4 {
+		return 0, b, errors.New("数据不足 4 字节")
+	}
+	return int32(binary.BigEndian.Uint32(b)), b[4:], nil
+}
+
+// parseDisconnect 读出断开通知：带符号变长整数的原因、是否隐藏断开画面、消息与过滤后的消息。
+func parseDisconnect(body []byte) (int32, string) {
+	reason, n := binary.Varint(body)
+	if n <= 0 {
+		return -1, ""
+	}
+	rest := body[n:]
+	if len(rest) == 0 || rest[0] != 0 {
+		return int32(reason), ""
+	}
+	message, _, err := wire.String(rest[1:])
+	if err != nil {
+		return int32(reason), ""
+	}
+	return int32(reason), "：" + message
+}
+
+func unexpected(stage string, id uint32) error {
+	return fmt.Errorf("%w: 在「%s」阶段收到 id=%d", ErrUnexpectedPacket, stage, id)
+}

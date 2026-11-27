@@ -6,16 +6,24 @@ GOUGOMC_CORE 是一个用 Go 编写的 Minecraft 基岩版服务端核心，目�
 
 ## 现状
 
-早期开发阶段。已实现 RakNet 传输层（UDP 通道）：客户端能发现本服务器、协商 MTU 并完成 RakNet 握手，之后可在连接上双向收发上层数据包（分片、重排、确认、重传均有测试覆盖）。
+早期开发阶段。已实现 RakNet 传输层（UDP 通道）和登录阶段：
 
-尚未实现 NetherNet（TCP 信令）通道、传输加密、游戏协议编解码与入服流程。此时用游戏客户端连接，能在服务器列表里看到本服务器，但进不了世界。
+- 客户端能发现本服务器、协商 MTU 并完成 RakNet 握手。
+- 协商网络设置并启用压缩（flate）。
+- 解析登录请求（离线自签证书链、Xbox Live 三段证书链、1.26.10 起的新式多人令牌），从中取出玩家身份与客户端信息。
+- 完成加密握手（ECDH P-384 + AES-256-CTR，带逐批次校验），向客户端报告登录成功。
+
+尚未实现 NetherNet（TCP 信令）通道、新式令牌的在线身份校验、进入世界所需的后续数据包。此时用游戏客户端连接，会停在「连接中/加载」而进不了世界。
+
+**尚未用真实游戏客户端验证过登录阶段**，目前只有自带测试与 OpenSSL 的独立基准。
 
 ## 功能计划
 
 - [x] RakNet 传输层：UDP 路由、MTU 协商、可靠性、分片重组、重传
 - [ ] RakNet 传输层：NetherNet 信令（TCP）通道
-- [ ] 传输加密（ECDH P-384 + AES）与登录链解析
-- [ ] 网络断言与压缩（zlib）
+- [x] 传输加密（ECDH P-384 + AES）与登录链解析
+- [x] 游戏包成帧：压缩（flate）与加密校验
+- [ ] 新式多人令牌的在线身份校验
 - [ ] StartGame / CreativeContent / 完整入服流程
 - [ ] 区块发送、调色板编码、区块视野管理
 - [ ] BDS 世界（LevelDB）读取与世界存储
@@ -59,6 +67,10 @@ go test -race ./...
 cmd/gougomc-core/            程序入口
 internal/protocol/           目标游戏版本、协议号与服务器列表公告串
 internal/transport/raknet/   RakNet 传输层：报文格式、帧与确认、连接、监听
+internal/wire/                变长整数、字符串、字节串与包头
+internal/batch/               游戏包成帧：0xfe 批次、压缩、加密与校验
+internal/login/               登录请求解析、JWT（ES384）、加密握手材料
+internal/server/              入服流程（当前到登录成功为止）
 internal/                    其余内部包（world / entity / player 等，按计划逐步建立）
 docs/                        文档
 data/                        运行时数据表（不入库，见 .gitignore）
