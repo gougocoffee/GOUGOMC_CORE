@@ -115,6 +115,7 @@ func (l *Listener) Negotiate(networkID string, offerBytes []byte) ([]byte, error
 		},
 	}
 	p.dtls = newDTLSServer(l.identity.dtlsKey, l.identity.dtlsCert, offer.Fingerprint, p.tracef)
+	p.sctp = newSCTPAssoc(5000, p.tracef)
 	answer, err := encodeAnswer(p.local)
 	if err != nil {
 		conn.Close()
@@ -177,6 +178,7 @@ type Peer struct {
 	dtlsStarted atomic.Bool
 
 	// DTLS 握手与记录层状态，只在 serve 读循环里访问。
+	sctp            *sctpAssoc
 	dtls            *dtlsServer
 	dtlsSend        dtlsWriteState
 	dtlsRecv        dtlsReadState
@@ -344,8 +346,74 @@ func (p *Peer) handleDTLS(b []byte, from *net.UDPAddr) {
 		p.listener.logf("NetherNet DTLS 握手完成 %s 客户端=%s（SCTP 数据通道尚未实现）", p.LocalAddr(), from)
 	}
 	for _, a := range app {
-		p.tracef("DTLS 应用数据 %s 长度=%d 头部=% x", from, len(a), a[:min(len(a), 48)])
+		p.handleSCTP(a, from)
 	}
+}
+
+// handleSCTP 把 DTLS 解密出的应用数据交给 SCTP 关联，回包再经 DTLS 加密发回。
+func (p *Peer) handleSCTP(a []byte, from *net.UDPAddr) {
+	var sout [][]byte
+	msgs, err := p.sctp.handle(a, &sout)
+	p.sctp.retransmit(time.Now(), &sout)
+	for _, pkt := range sout {
+		rec, werr := p.dtlsSend.writeRecord(nil, recordApplicationData, pkt)
+		if werr != nil {
+			p.close("加密 SCTP 回包失败: " + werr.Error())
+			return
+		}
+		if _, werr := p.conn.WriteTo(rec, from); werr != nil {
+			p.close("发送 SCTP 回包失败: " + werr.Error())
+			return
+		}
+	}
+	if err != nil {
+		p.close(err.Error())
+		return
+	}
+	for _, m := range msgs {
+		p.handleChannelMessage(m, from)
+	}
+}
+
+// sendSCTP 把一条用户消息经 SCTP/DCEP 通道发出（当前用于 DCEP 应答）。
+func (p *Peer) sendSCTP(stream uint16, ppid uint32, data []byte, from *net.UDPAddr) {
+	var sout [][]byte
+	p.sctp.send(stream, ppid, data, &sout)
+	for _, pkt := range sout {
+		rec, err := p.dtlsSend.writeRecord(nil, recordApplicationData, pkt)
+		if err != nil {
+			p.close("加密 SCTP 数据失败: " + err.Error())
+			return
+		}
+		if _, err := p.conn.WriteTo(rec, from); err != nil {
+			p.close("发送 SCTP 数据失败: " + err.Error())
+			return
+		}
+	}
+}
+
+// handleChannelMessage 处理数据通道消息：PPID 50 是 DCEP 控制，其余是通道用户数据。
+func (p *Peer) handleChannelMessage(m SCTPMessage, from *net.UDPAddr) {
+	if m.PPID == sctpPPIDDCEP {
+		if len(m.Data) > 0 && m.Data[0] == dcepOpen {
+			ch, err := parseDCEPOpen(m.Data)
+			if err != nil {
+				p.tracef("DCEP OPEN 解析失败: %v", err)
+				return
+			}
+			p.sctp.channels[m.Stream] = ch
+			p.listener.logf("NetherNet 数据通道已打开 %s 流=%d 标签=%q 类型=%d（游戏包接入尚未实现）",
+				p.LocalAddr(), m.Stream, ch.Label, ch.ChannelType)
+			p.sendSCTP(m.Stream, sctpPPIDDCEP, []byte{dcepAck}, from)
+		}
+		return
+	}
+	ch := p.sctp.channels[m.Stream]
+	label := ""
+	if ch != nil {
+		label = ch.Label
+	}
+	p.tracef("数据通道消息 %s 流=%d 标签=%q PPID=%d 长度=%d 头部=% x", from, m.Stream, label, m.PPID, len(m.Data), m.Data[:min(len(m.Data), 48)])
 }
 
 // isDTLSRecord 判断数据报是不是 DTLS 记录层报文。
