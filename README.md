@@ -6,11 +6,14 @@ GOUGOMC_CORE 是一个用 Go 编写的 Minecraft 基岩版服务端核心，目�
 
 ## 现状
 
-早期开发阶段。当前仓库包含项目骨架与入口程序，协议实现按下方计划推进。
+早期开发阶段。已实现 RakNet 传输层（UDP 通道）：客户端能发现本服务器、协商 MTU 并完成 RakNet 握手，之后可在连接上双向收发上层数据包（分片、重排、确认、重传均有测试覆盖）。
+
+尚未实现 NetherNet（TCP 信令）通道、传输加密、游戏协议编解码与入服流程。此时用游戏客户端连接，能在服务器列表里看到本服务器，但进不了世界。
 
 ## 功能计划
 
-- [ ] RakNet 传输层：UDP 路由、MTU 协商、可靠性、分片重组、重传
+- [x] RakNet 传输层：UDP 路由、MTU 协商、可靠性、分片重组、重传
+- [ ] RakNet 传输层：NetherNet 信令（TCP）通道
 - [ ] 传输加密（ECDH P-384 + AES）与登录链解析
 - [ ] 网络断言与压缩（zlib）
 - [ ] StartGame / CreativeContent / 完整入服流程
@@ -36,13 +39,29 @@ go build -o bin/gougomc-core ./cmd/gougomc-core
 ./bin/gougomc-core
 ```
 
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `-addr` | `:19132` | RakNet 监听地址 |
+| `-name` | `GOUGOMC` | 服务器列表里显示的名称 |
+| `-sub` | `GOUGOMC_CORE` | 服务器列表里显示的副标题 |
+| `-max` | `20` | 服务器列表里显示的最大人数 |
+| `-gamemode` | `Survival` | 服务器列表里显示的游戏模式 |
+
+## 测试
+
+```bash
+go test -race ./...
+```
+
 ## 目录结构
 
 ```
-cmd/gougomc-core/   程序入口
-internal/           内部包（transport / protocol / world / entity 等，按计划逐步建立）
-docs/               文档
-data/               运行时数据表（不入库，见 .gitignore）
+cmd/gougomc-core/            程序入口
+internal/protocol/           目标游戏版本、协议号与服务器列表公告串
+internal/transport/raknet/   RakNet 传输层：报文格式、帧与确认、连接、监听
+internal/                    其余内部包（world / entity / player 等，按计划逐步建立）
+docs/                        文档
+data/                        运行时数据表（不入库，见 .gitignore）
 ```
 
 ## 开发约定
@@ -53,4 +72,4 @@ data/               运行时数据表（不入库，见 .gitignore）
 
 ## 协议
 
-开源协议尚未选定，正式发布前将从 GPL 系列中确定。
+GNU Affero General Public License v3.0（AGPL-3.0），全文见 [LICENSE](LICENSE)。
