@@ -39,22 +39,13 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	if s.sentChunks[key] {
 		return nil
 	}
-	// 新协议（1.18+）路径：LevelChunk 的 SubChunkCount=0 并声明子区块上限（最高已填子区块数），
-	// 客户端据此主动发 SubChunkRequest，再由 handleSubChunkRequest 下发方块。
-	// 客户端开了 blob 缓存时走 dragonfly 同款 blob 路径（LevelChunk 仅带群系 blob 哈希），
-	// 这是真机抓包验证过能渲染的组合；未开缓存时群系内联。
-	limit := s.world.HighestFilled(cx, cz)
-	if limit <= 0 {
-		limit = 1
-	}
-	if useBlobCache && s.clientCache {
-		biomes := s.world.BiomePayload(cx, cz)
-		h := hashBlob(biomes)
-		s.trackBlob(h, biomes)
-		if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBlobBody(cx, cz, limit, []uint64{h})); err != nil {
-			return err
-		}
-	} else if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBodyWithLimit(cx, cz, 0, limit, append(s.world.BiomePayload(cx, cz), 0))); err != nil {
+	// 全量内联：对照 dragonfly 的经典路径（subChunkRequests=false，即 sendNetworkChunk
+	// 的非请求分支）——LevelChunk 直接带 SubChunkCount=24 的全部子区块 + 24 个群系存储，
+	// CacheEnabled=false，客户端不再发 SubChunkRequest，也不会摸它的持久缓存。
+	// 真机上请求路径（SubChunkCount=0 + 174 应答）只能渲染零星几块，这条路径绕开它。
+	payload := s.world.NetworkPayload(cx, cz)
+	payload = append(payload, 0) // 边界方块计数
+	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(cx, cz, uint32(world.SubChunkCount), payload)); err != nil {
 		return err
 	}
 	s.sentChunks[key] = true
