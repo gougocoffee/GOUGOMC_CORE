@@ -158,6 +158,29 @@ func TestFakeClientMultiplayerChat(t *testing.T) {
 	t.Fatalf("B 未收到 A 的聊天广播, B.Text=%q", b.Text())
 }
 
+// TestFakeClientFallDamage  生存模式摔落 5 格应扣 2 血（20→18）。
+func TestFakeClientFallDamage(t *testing.T) {
+	c, wp := runSession(t, false, 4)
+	defer c.Stop()
+	_ = c.Command("/gamemode 0")
+	time.Sleep(200 * time.Millisecond)
+	sp := wp.Spawn()
+	x, z := float32(sp[0])+0.5, float32(sp[2])+0.5
+	_ = c.AuthInput([3]float32{x, -55, z})
+	time.Sleep(50 * time.Millisecond)
+	_ = c.AuthInput([3]float32{x, -60, z})
+	time.Sleep(50 * time.Millisecond)
+	_ = c.AuthInput([3]float32{x, -60, z})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h := c.HealthVal(); h != nil && *h < 19.5 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("摔落未扣血, health=%v", c.HealthVal())
+}
+
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

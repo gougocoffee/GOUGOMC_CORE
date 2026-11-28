@@ -17,6 +17,7 @@ const playStatusPlayerSpawn int32 = 3
 func (s *Session) enterWorld() error {
 	// 默认创造模式，便于验证飞行与即建。
 	s.gameMode = 1
+	s.health = 20
 	// 注册表前置：物品、实体标识、创造栏、配方、纹饰、已解锁配方、命令表。
 	// 客户端缺实体标识表就无法生成本地玩家（Boat 断开）。
 	registries := []struct {

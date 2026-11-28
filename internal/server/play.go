@@ -112,6 +112,9 @@ func (s *Session) playWorld() error {
 		switch id {
 		case packetDisconnect:
 			return nil
+		case packetRespawn:
+			// 客户端重生确认：服务端已在死亡时自动重生，这里仅确认。
+			continue
 		case packetPlayerAuthInput:
 			if len(body) < 20 {
 				continue
@@ -123,6 +126,7 @@ func (s *Session) playWorld() error {
 			if err := s.streamChunks(cx, cz, [3]int32{int32(math.Floor(float64(x))), int32(math.Floor(float64(y))), int32(math.Floor(float64(z)))}); err != nil {
 				return err
 			}
+			s.tickSurvival(y)
 			// 双击起飞/降落主要由输入标志驱动（对照 dragonfly）。
 			for _, f := range inputFlags(body) {
 				switch f {

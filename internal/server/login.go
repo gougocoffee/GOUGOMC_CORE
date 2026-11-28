@@ -81,6 +81,12 @@ type Session struct {
 	// flying 记录玩家当前是否处于飞行状态。
 	flying bool
 
+	// 生存机制：血量与摔落追踪。
+	health    float32
+	lastY     float32
+	fallDist  float32
+	haveLastY bool
+
 	// world 是共享的世界提供器，负责区块加载/生成与方块持久化。
 	world *world.Provider
 

@@ -90,6 +90,7 @@ type Client struct {
 	Moved     bool              // 收到 MovePlayer(19)
 	Time      *int32            // 最近一次 SetTime 值
 	LastText  string            // 最近一次 Text 消息
+	Health    *float32          // 最近一次血量属性值
 	stop      chan struct{}
 }
 
@@ -275,6 +276,11 @@ func (c *Client) StartReader() {
 						c.LastText = msg
 					}
 				}
+			case protocol.PacketUpdateAttributes:
+				if _, n := binary.Uvarint(body); n > 0 && len(body) >= n+4+12 {
+					v := math.Float32frombits(binary.LittleEndian.Uint32(body[n+4+8 : n+4+12]))
+					c.Health = &v
+				}
 			}
 			c.mu.Unlock()
 		}
@@ -340,6 +346,13 @@ func (c *Client) Text() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.LastText
+}
+
+// HealthVal 返回最近血量。
+func (c *Client) HealthVal() *float32 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Health
 }
 
 // CmdStats 返回传送/时间快照。

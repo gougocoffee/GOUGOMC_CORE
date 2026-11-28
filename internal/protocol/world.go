@@ -228,6 +228,20 @@ func UpdateAttributesBody(attrs []attribute) []byte {
 	return putUvar64(b, 0)
 }
 
+// HealthBody 生成仅更新血量的 UpdateAttributes 负载（生存伤害/治疗）。
+func HealthBody(value float32) []byte {
+	return UpdateAttributesBody([]attribute{{"minecraft:health", 0, 20, value, 0, 20, 20}})
+}
+
+// RespawnBody 生成 Respawn(45) 负载：位置 + 状态 + 本地玩家 runtimeID。
+func RespawnBody(pos [3]float32, state byte) []byte {
+	b := putF32(nil, pos[0])
+	b = putF32(b, pos[1])
+	b = putF32(b, pos[2])
+	b = append(b, state)
+	return putUvar64(b, 1)
+}
+
 // PlayerAttributes 是进世界时本地玩家应有的 vanilla 属性（满血满饥饿、常速）。
 func PlayerAttributes() []attribute {
 	const inf = float32(math.MaxFloat32)
@@ -260,6 +274,7 @@ const (
 	PacketUpdateAbilities      = 187
 	PacketCommandRequest       = 77
 	PacketMovePlayer           = 19
+	PacketRespawn              = 45
 )
 
 // MovePlayerBody 生成服务端→客户端的 MovePlayer(19) 传送负载（Mode=Teleport，
