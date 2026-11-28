@@ -504,7 +504,6 @@ func (s *Session) chunkPump() {
 		return
 	case <-time.After(500 * time.Millisecond):
 	}
-	ticks := 0
 	for {
 		select {
 		case <-s.pumpDone:
@@ -518,28 +517,8 @@ func (s *Session) chunkPump() {
 		if err := s.streamChunks(cx, cz, pos); err != nil {
 			return
 		}
-		// 每 2 秒把玩家身边 3×3 强制重发一遍（绕过"已下发"去重）。这是自愈手段：
-		// 如果客户端收重复包会重建网格，出生点/跑图后残留的洞就能自己补上。
-		if ticks++; ticks%40 == 0 {
-			if err := s.resendAround(cx, cz); err != nil {
-				return
-			}
-		}
 	}
-}
 
-// resendAround 强制重发以 (cx,cz) 为中心的 3×3 列区块。
-func (s *Session) resendAround(cx, cz int32) error {
-	s.chunkMu.Lock()
-	defer s.chunkMu.Unlock()
-	for dx := int32(-1); dx <= 1; dx++ {
-		for dz := int32(-1); dz <= 1; dz++ {
-			if err := s.sendChunkForce(cx+dx, cz+dz); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // streamChunks 以玩家所在区块为中心，按视距由近及远补发未发送的区块；
