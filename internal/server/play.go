@@ -150,7 +150,7 @@ func (s *Session) playWorld() error {
 	}
 }
 
-// handleText 处理客户端聊天消息。以 / 开头的视为命令，目前支持 /gamemode（/gm）。
+// handleText 处理客户端聊天消息。以 / 开头的视为命令，分发到 handleCommand。
 func (s *Session) handleText(body []byte) error {
 	msg, ok := protocol.ParseChatMessage(body)
 	if !ok || msg == "" {
@@ -163,18 +163,7 @@ func (s *Session) handleText(body []byte) error {
 	if len(fields) == 0 {
 		return nil
 	}
-	switch strings.ToLower(fields[0]) {
-	case "gamemode", "gm":
-		if len(fields) < 2 {
-			return s.send(protocol.PacketText, protocol.TextSystemBody("用法：/gamemode <生存|创造|冒险|旁观> 或 0-3"))
-		}
-		mode, ok := parseGameMode(fields[1])
-		if !ok {
-			return s.send(protocol.PacketText, protocol.TextSystemBody("未知模式："+fields[1]+"（可用 生存/创造/冒险/旁观 或 0-3）"))
-		}
-		return s.setGameMode(mode)
-	}
-	return nil
+	return s.handleCommand(fields)
 }
 
 // parseGameMode 把命令参数解析为游戏模式 ID，支持数字与中英文名。
@@ -233,20 +222,24 @@ func (s *Session) setGameMode(mode int32) error {
 	return s.send(protocol.PacketText, protocol.TextSystemBody("游戏模式已切换为："+gameModeName(mode)))
 }
 
-// handleRequestAbility 处理客户端的能力请求（如创造模式双击起飞）。
-// 负载为 varint32 能力索引 + AbilityValue（uint8 类型 + bool + float32）。
-// 飞行请求被允许时更新飞行状态并回送 UpdateAbilities，让客户端真正进入/退出飞行。
+// handleRequestAbility 处理客户端的能力请求（创造模式双击起飞/降落）。
+// 负载为 varint32 能力索引 + AbilityValue（uint8 类型 + 值：bool 型 1 字节）。
+// 飞行请求被允许时更新飞行状态并回送能力表确认，客户端据此真正进入/退出飞行。
 func (s *Session) handleRequestAbility(body []byte) error {
 	ability, n := getZ32(body)
-	if n <= 0 || len(body) < n+6 {
+	if n <= 0 || len(body) < n+1 {
+		return nil
+	}
+	if ability != protocol.AbilityFlyingIndex {
 		return nil
 	}
 	valType := body[n]
-	boolVal := body[n+1] != 0
-	if ability != protocol.AbilityFlyingIndex || valType != 1 {
+	if valType != 1 || len(body) < n+2 { // bool 型值
 		return nil
 	}
-	return s.setFlying(boolVal)
+	flying := body[n+1] != 0
+	s.logf("%s RequestAbility 飞行=%v", s.remote, flying)
+	return s.setFlying(flying)
 }
 
 // setFlying 更新飞行状态并回送 UpdateAbilities。仅创造/旁观允许飞行；
@@ -262,9 +255,7 @@ func (s *Session) setFlying(flying bool) error {
 	if s.gameMode == 3 && !flying {
 		return nil
 	}
-	if s.flying == flying {
-		return nil
-	}
+	// 即使状态未变也回送能力表：客户端双击切换飞行需要服务端确认才会真正落地/起飞。
 	s.flying = flying
 	s.logf("玩家飞行状态切换为 %v", s.flying)
 	return s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, s.flying))

@@ -21,9 +21,6 @@ import (
 	"gougomc/core/internal/world"
 )
 
-// Version 是当前服务端版本。
-const Version = "0.14.0"
-
 // online 是当前完成登录的玩家数，显示在服务器列表里。
 var online atomic.Int32
 
@@ -42,7 +39,7 @@ func main() {
 	)
 	flag.Parse()
 	log.Printf("GOUGOMC_CORE %s (bedrock %s, protocol %d, %s %s/%s)",
-		Version, protocol.CurrentVersion, protocol.CurrentProtocol, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+		server.Version, protocol.CurrentVersion, protocol.CurrentProtocol, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 
 	wp, err := world.Open(*worldDir)
 	if err != nil {

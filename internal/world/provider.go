@@ -123,6 +123,14 @@ func (p *Provider) Spawn() [3]int32 { return p.spawn }
 // Name 返回世界名。
 func (p *Provider) Name() string { return p.name }
 
+// Seed 返回世界随机种子。
+func (p *Provider) Seed() int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	seed, _ := p.ldat["RandomSeed"].(int64)
+	return seed
+}
+
 // WorldID 返回本次开服的世界 ID（用于 StartGame）。
 func (p *Provider) WorldID() string { return p.worldID }
 
