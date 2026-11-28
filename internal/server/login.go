@@ -66,6 +66,13 @@ type Session struct {
 
 	// noEncryption 表示传输层自带加密（如 NetherNet 的 DTLS），不做 Minecraft 层加密握手。
 	noEncryption bool
+
+	// viewRadius 是协商后的视距（区块数）。
+	viewRadius uint32
+	// sentChunks 记录已下发的区块坐标，避免重复发送。
+	sentChunks map[[2]int32]bool
+	// lastCenter 是上次更新发布范围时玩家所在的区块坐标。
+	lastCenter [2]int32
 }
 
 // Login 在 conn 上执行登录流程，成功后返回会话。logf 可以为 nil。
@@ -202,7 +209,7 @@ func (s *Session) handleLogin(body []byte) error {
 	return nil
 }
 
-// Serve 在登录完成后持续读取客户端发来的数据包并记录。入服的后续步骤尚未实现。
+// Serve 在登录完成后走完资源包协商与进世界，然后进入持续游戏循环。
 func (s *Session) Serve() error {
 	if err := s.negotiateResourcePacks(); err != nil {
 		return err
@@ -210,20 +217,7 @@ func (s *Session) Serve() error {
 	if err := s.enterWorld(); err != nil {
 		return err
 	}
-	seen := map[uint32]bool{}
-	for {
-		id, _, err := s.next()
-		if err != nil {
-			return err
-		}
-		if id == packetDisconnect {
-			return nil
-		}
-		if !seen[id] {
-			seen[id] = true
-			s.logf("%s 登录后的数据包 id=%d（后续步骤尚未实现）", s.remote, id)
-		}
-	}
+	return s.playWorld()
 }
 
 // RemoteAddr 返回对端地址。

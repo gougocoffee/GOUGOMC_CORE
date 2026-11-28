@@ -74,7 +74,9 @@ func (s *Session) enterWorld() error {
 			if err := s.send(protocol.PacketChunkRadiusUpdated, wire.PutUint32(nil, radius)); err != nil {
 				return fmt.Errorf("进世界: 发送视距: %w", err)
 			}
-			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(worldSpawn, radius)); err != nil {
+			s.viewRadius = radius
+			s.sentChunks = map[[2]int32]bool{}
+			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(worldSpawn, radius<<4)); err != nil {
 				return fmt.Errorf("进世界: 发送区块发布范围: %w", err)
 			}
 			// 出生状态必须在区块之前发出：客户端收到它才肯完成本地玩家初始化，
@@ -103,15 +105,15 @@ func (s *Session) enterWorld() error {
 					return fmt.Errorf("进世界: 发送物品栏 %d: %w", inv.window, err)
 				}
 			}
-			payload := protocol.FlatChunkPayload()
 			for dx := int32(-1); dx <= 1; dx++ {
 				for dz := int32(-1); dz <= 1; dz++ {
-					if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(dx, dz, protocol.OverworldSubChunks, payload)); err != nil {
+					if err := s.sendChunk(dx, dz); err != nil {
 						return fmt.Errorf("进世界: 发送区块 %d,%d: %w", dx, dz, err)
 					}
 				}
 			}
-			s.logf("%s 已下发 9 个区块，视距 %d", s.remote, radius)
+			s.lastCenter = [2]int32{0, 0}
+			s.logf("%s 已下发出生点周围 9 个区块，视距 %d", s.remote, radius)
 		case protocol.PacketSetLocalPlayerAsInitialised:
 			s.logf("%s 进入世界（本地玩家已初始化）", s.remote)
 			return nil
