@@ -162,8 +162,14 @@ func (s *Session) teleport(pos [3]float32) error {
 		return err
 	}
 	cx, cz := chunkCoord(pos[0]), chunkCoord(pos[2])
-	s.lastCenter = [2]int32{cx, cz}
 	blockPos := [3]int32{int32(pos[0]), int32(pos[1]), int32(pos[2])}
+	s.chunkMu.Lock()
+	s.lastCenter = [2]int32{cx, cz}
+	s.lastPublish = blockPos
+	if s.pumpDone != nil {
+		s.curPos = blockPos // 让区块泵改按新位置继续铺
+	}
+	s.chunkMu.Unlock()
 	if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(blockPos, s.viewRadius<<4)); err != nil {
 		return err
 	}

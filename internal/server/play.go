@@ -88,6 +88,7 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 			maxY = off[1]
 		}
 	}
+	s.chunkMu.Lock()
 	if s.reqCols == nil {
 		s.reqCols = map[[2]int32]bool{}
 	}
@@ -104,6 +105,7 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 		s.logf("%s 交付核对：已发 %d 列，客户端索取过 %d 列，差额 %d 列", s.remote,
 			len(s.sentChunks), len(s.reqCols), len(s.sentChunks)-len(s.reqCols))
 	}
+	s.chunkMu.Unlock()
 	entries := make([]protocol.SubChunkEntry, 0, len(req.Offsets))
 	for _, off := range req.Offsets {
 		cx := req.Center[0] + int32(off[0])
@@ -171,6 +173,10 @@ func (s *Session) playWorld() error {
 	// 会长时间停在"区块仍在加载"，并出现成片/成条的缺口。
 	spawn := s.world.Spawn()
 	s.lastCenter = [2]int32{spawn[0] >> 4, spawn[2] >> 4}
+	s.curPos = [3]int32{spawn[0], spawn[1], spawn[2]}
+	s.pumpDone = make(chan struct{})
+	go s.chunkPump()
+	defer close(s.pumpDone)
 	// 飞行切换后的短时 y 坐标跟踪：用于定位“取消飞行仍缓慢上升”。
 	var traceYUntil time.Time
 
@@ -204,10 +210,11 @@ func (s *Session) playWorld() error {
 			s.setPos([3]float32{x, y, z})
 			s.broadcastMove([3]float32{x, y, z})
 			s.tryPickup([3]float32{x, y, z})
-			cx, cz := chunkCoord(x), chunkCoord(z)
-			if err := s.streamChunks(cx, cz, [3]int32{int32(math.Floor(float64(x))), int32(math.Floor(float64(y))), int32(math.Floor(float64(z)))}); err != nil {
-				return err
-			}
+			// 区块补发交给独立的 20Hz 区块泵（对照 dragonfly background ticker），这里只
+			// 更新位置。实测靠输入包驱动会在客户端不发送输入时整条流停摆。
+			s.chunkMu.Lock()
+			s.curPos = [3]int32{int32(math.Floor(float64(x))), int32(math.Floor(float64(y))), int32(math.Floor(float64(z)))}
+			s.chunkMu.Unlock()
 			s.tickSurvival(y)
 			// 双击起飞/降落主要由输入标志驱动（对照 dragonfly）。
 			for _, f := range inputFlags(body) {
@@ -480,9 +487,31 @@ func chunkCoord(v float32) int32 {
 	return int32(math.Floor(float64(v) / 16))
 }
 
+// chunkPump 每 1/20 秒推进一批区块，对照 dragonfly session.background 里的 ticker。
+func (s *Session) chunkPump() {
+	t := time.NewTicker(time.Second / 20)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.pumpDone:
+			return
+		case <-t.C:
+		}
+		s.chunkMu.Lock()
+		pos := s.curPos
+		s.chunkMu.Unlock()
+		cx, cz := chunkCoord(float32(pos[0])), chunkCoord(float32(pos[2]))
+		if err := s.streamChunks(cx, cz, pos); err != nil {
+			return
+		}
+	}
+}
+
 // streamChunks 以玩家所在区块为中心，按视距由近及远补发未发送的区块；
 // 玩家跨区块时更新 NetworkChunkPublisherUpdate 的发布中心。
 func (s *Session) streamChunks(cx, cz int32, blockPos [3]int32) error {
+	s.chunkMu.Lock()
+	defer s.chunkMu.Unlock()
 	// 对照 dragonfly sendChunks：只要玩家方块坐标变了就重发发布范围（dragonfly 命中
 	// 条件是 int32(pos)<<4 变化，等价于跨过一个方块），而不是等跨区块才发。
 	if blockPos != s.lastPublish {

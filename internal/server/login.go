@@ -110,6 +110,13 @@ type Session struct {
 	clientCache bool
 	// 交付统计：已下发多少列区块、客户端实际索取了多少列，两者差额就是没拿到数据的列。
 	reqCols map[[2]int32]bool
+	// chunkMu 保护 sentChunks/reqCols/outstanding/curPos：区块泵跑在独立 goroutine 里
+	// （对照 dragonfly 的 background ticker），与读包 goroutine 并发。
+	chunkMu sync.Mutex
+	// curPos 是泵用的最新玩家方块坐标。
+	curPos [3]int32
+	// pumpDone 在会话结束时关闭，让区块泵退出。
+	pumpDone chan struct{}
 	// outstanding 是"已下发 58、客户端还没来索取"的列数，用来对齐 dragonfly 的
 	// openChunkTransactions 背压（最多 8 列在途），避免把客户端网格队列灌爆。
 	outstanding int
