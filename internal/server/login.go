@@ -97,6 +97,8 @@ type Session struct {
 	lastBcastPos [3]float32
 	haveBcast    bool
 	moveTick     uint64
+	// inventory 是服务器权威的背包（36 槽：0-8 快捷栏 + 9-35 主背包），仅本会话 goroutine 访问。
+	inventory []protocol.InvSlot
 
 	// world 是共享的世界提供器，负责区块加载/生成与方块持久化。
 	world *world.Provider

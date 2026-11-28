@@ -95,14 +95,41 @@ func (s *Session) spawnDrop(pos [3]int32, rid uint32) {
 	s.logf("%s 掉落物 %s (id=%d) @(%d,%d,%d)", s.remote, drop, id, pos[0], pos[1], pos[2])
 }
 
-// tryPickup 拾取玩家附近的掉落物：广播 TakeItemActor(17)+RemoveActor(14)，完成挖→掉→捡闭环。
+// tryPickup 拾取玩家附近的掉落物：广播 TakeItemActor(17)+RemoveActor(14)，并把物品加入背包。
 func (s *Session) tryPickup(pos [3]float32) {
-	for _, id := range worldHub.pickupNear(pos, 2.0) {
-		take := protocol.TakeItemActorBody(id, s.worldPlayerID)
+	picked := worldHub.pickupNear(pos, 2.0)
+	for _, p := range picked {
+		take := protocol.TakeItemActorBody(p.runtimeID, s.worldPlayerID)
 		_ = s.send(protocol.PacketTakeItemActor, take)
 		worldHub.broadcastExcept(s, protocol.PacketTakeItemActor, take)
-		rem := protocol.RemoveActorBody(id)
+		rem := protocol.RemoveActorBody(p.runtimeID)
 		_ = s.send(protocol.PacketRemoveActor, rem)
 		worldHub.broadcastExcept(s, protocol.PacketRemoveActor, rem)
+		s.addItem(p.itemID)
 	}
+	if len(picked) > 0 {
+		s.syncInventory()
+	}
+}
+
+// addItem 把一个物品放入背包：优先合并同种堆叠（<64），否则放空槽（快捷栏优先）。满包返回 false。
+func (s *Session) addItem(id int16) bool {
+	for i := range s.inventory {
+		if s.inventory[i].ID == id && s.inventory[i].Count < 64 {
+			s.inventory[i].Count++
+			return true
+		}
+	}
+	for i := range s.inventory {
+		if s.inventory[i].ID == 0 {
+			s.inventory[i] = protocol.InvSlot{ID: id, Count: 1}
+			return true
+		}
+	}
+	return false
+}
+
+// syncInventory 把权威背包以 InventoryContent(49) 窗口 0 下发给本客户端。
+func (s *Session) syncInventory() {
+	_ = s.send(protocol.PacketInventoryContent, protocol.InventoryContentItemsBody(0, s.inventory))
 }

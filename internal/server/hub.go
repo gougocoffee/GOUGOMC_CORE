@@ -26,15 +26,21 @@ func (h *hub) addDrop(id uint64, pos [3]float32, itemID int16) {
 	h.mu.Unlock()
 }
 
-// pickupNear 移除并返回距离 pos 小于 r 的掉落物 runtimeID（拾取判定）。
-func (h *hub) pickupNear(pos [3]float32, r float32) []uint64 {
+// dropPick 是一次拾取判定取出的掉落物（实体 ID + 物品 ID）。
+type dropPick struct {
+	runtimeID uint64
+	itemID    int16
+}
+
+// pickupNear 移除并返回距离 pos 小于 r 的掉落物（拾取判定）。
+func (h *hub) pickupNear(pos [3]float32, r float32) []dropPick {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	var out []uint64
+	var out []dropPick
 	for id, d := range h.drops {
 		dx, dy, dz := d.pos[0]-pos[0], d.pos[1]-pos[1], d.pos[2]-pos[2]
 		if dx*dx+dy*dy+dz*dz < r*r {
-			out = append(out, id)
+			out = append(out, dropPick{runtimeID: id, itemID: d.itemID})
 			delete(h.drops, id)
 		}
 	}

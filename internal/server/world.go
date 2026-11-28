@@ -19,6 +19,7 @@ func (s *Session) enterWorld() error {
 	s.storeGameMode(1)
 	s.health = 20
 	s.nextEntity = 100
+	s.inventory = make([]protocol.InvSlot, 36)
 	// 注册表前置：物品、实体标识、创造栏、配方、纹饰、已解锁配方、命令表。
 	// 客户端缺实体标识表就无法生成本地玩家（Boat 断开）。
 	registries := []struct {

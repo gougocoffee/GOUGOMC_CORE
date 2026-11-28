@@ -96,6 +96,7 @@ type Client struct {
 	PlayersRemoved int               // 收到的 RemoveActor(14) 数
 	PlayerListAdds int               // 收到的 PlayerList(63) 数
 	Takes          int               // 收到的 TakeItemActor(17) 数
+	Hotbar0        *int16            // 最近一次 InventoryContent 窗口0 的首槽物品 ID
 	stop           chan struct{}
 }
 
@@ -296,10 +297,24 @@ func (c *Client) StartReader() {
 				c.PlayerListAdds++
 			case protocol.PacketTakeItemActor:
 				c.Takes++
+			case protocol.PacketInventoryContent:
+				if w, n := binary.Uvarint(body); n > 0 && w == 0 {
+					if cnt, n2 := binary.Uvarint(body[n:]); n2 > 0 && cnt > 0 && len(body) >= n+n2+2 {
+						id := int16(binary.LittleEndian.Uint16(body[n+n2:]))
+						c.Hotbar0 = &id
+					}
+				}
 			}
 			c.mu.Unlock()
 		}
 	}()
+}
+
+// HotbarFirst 返回最近一次背包窗口0首槽物品 ID（nil 表示未收到）。
+func (c *Client) HotbarFirst() *int16 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Hotbar0
 }
 
 // TakeCount 返回收到的 TakeItemActor(17) 数（拾取）。

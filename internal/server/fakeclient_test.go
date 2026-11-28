@@ -290,6 +290,34 @@ func TestFakeClientBlockPickup(t *testing.T) {
 	t.Fatalf("走到掉落物未触发拾取, takes=%d", c.TakeCount())
 }
 
+// TestFakeClientPickupInventory  拾取泥土后，权威背包窗口0首槽应为泥土(id=3)。
+func TestFakeClientPickupInventory(t *testing.T) {
+	c, wp := runSession(t, false, 4)
+	defer c.Stop()
+	_ = c.Command("/gamemode 0")
+	time.Sleep(200 * time.Millisecond)
+	pos := [3]int32{0, -62, 0}
+	rid := wp.Block(pos[0], pos[1], pos[2])
+	if rid == 0 {
+		t.Fatal("测试位置不是方块")
+	}
+	_ = c.BreakBlock(pos, rid)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && c.DropsCount() == 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	dropPos := [3]float32{float32(pos[0]) + 0.5, float32(pos[1]) + 0.25, float32(pos[2]) + 0.5}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = c.AuthInput(dropPos)
+		if h := c.HotbarFirst(); h != nil && *h == 3 {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("拾取后背包首槽非泥土, hotbar=%v", c.HotbarFirst())
+}
+
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

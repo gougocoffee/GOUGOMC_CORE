@@ -352,6 +352,27 @@ func InventoryContentBody(windowID uint32, slots int) []byte {
 	return emptyItem(b)
 }
 
+// InvSlot 是背包一个槽位的物品（ID=0 表示空）。
+type InvSlot struct {
+	ID    int16
+	Count uint16
+}
+
+// InventoryContentItemsBody 生成带实际物品的 InventoryContent 负载（窗口+槽列表+容器+StorageItem）。
+func InventoryContentItemsBody(windowID uint32, slots []InvSlot) []byte {
+	b := putUvar64(nil, uint64(windowID))
+	b = putUvar64(b, uint64(len(slots)))
+	for _, sl := range slots {
+		if sl.ID == 0 || sl.Count == 0 {
+			b = emptyItem(b)
+		} else {
+			b = append(b, itemInstance(sl.ID, sl.Count)...)
+		}
+	}
+	b = append(b, 0, 0)
+	return emptyItem(b)
+}
+
 // SetSpawnPositionBody 生成 SetSpawnPosition 负载：玩家出生点、主世界。
 func SetSpawnPositionBody(pos [3]int32) []byte {
 	b := putZ32(nil, 0) // SpawnTypePlayer
