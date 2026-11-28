@@ -85,3 +85,4 @@ pkill、tcpdump、后台化重建链、Go锁重入、等客户端回退UDP RakNe
 - 接线：hub.add 分配 worldPlayerID；playWorld 开头 announcePresence 双向交换 PlayerList+AddPlayer，defer broadcastDeparture 发 RemoveActor(14)+PlayerList remove。跨会话读 pos/gameMode 用 stateMu 快照（snapshot/setPos/storeGameMode）防 race。
 - 回归：TestFakeClientPlayerVisibility（B 进世界后 A 收到 PlayerList+AddPlayer）。testclient 新增 PlayersAdded/PlayersRemoved/PlayerListAdds 计数与 PresenceStats()。
 - **移动广播**：MovePlayer(19) Normal 模式=runtimeID+pos3f+pitch/yaw/headYaw+uint8 Mode(0)+bool OnGround+varuint64 ridden+bool 无TeleportData+varuint64 tick（MovePlayerNormalBody）。playWorld 每帧 broadcastMove，位移>0.05 格才发（节流，字段仅本 goroutine 访问）。回归 TestFakeClientMoveBroadcast（a.MoveSeen()）。
+- **掉落物拾取闭环**：spawnDrop 时 worldHub.addDrop 登记{pos,itemID}；playWorld 每帧 tryPickup(pos) 用 hub.pickupNear(pos,2.0) 取出并删除附近掉落物，对每个广播 TakeItemActor(17)=varuint64物品ID+varuint64拾取者ID 与 RemoveActor(14)。**尚未加入背包/经验（#20）**。回归 TestFakeClientBlockPickup（c.TakeCount()）。
