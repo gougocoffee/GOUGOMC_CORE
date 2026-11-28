@@ -192,7 +192,7 @@ func TestSetGameModePackets(t *testing.T) {
 		t.Fatal("旁观模式应强制飞行")
 	}
 	ids := tr.packetIDs(t)
-	want := []uint32{protocol.PacketSetPlayerGameType, protocol.PacketUpdateAbilities, protocol.PacketUpdatePlayerGameType, protocol.PacketText}
+	want := []uint32{protocol.PacketSetPlayerGameType, protocol.PacketUpdateAbilities, protocol.PacketSetActorData, protocol.PacketText}
 	if len(ids) != len(want) {
 		t.Fatalf("发包序列 %v, 期望 %v", ids, want)
 	}

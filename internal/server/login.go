@@ -298,11 +298,13 @@ func (s *Session) next() (uint32, []byte, error) {
 	if sender != 0 || target != 0 {
 		return 0, nil, fmt.Errorf("登录阶段的子客户端编号不为零: 发送方 %d，接收方 %d", sender, target)
 	}
+	dumpInbound(id, body)
 	return id, body, nil
 }
 
 // send 把一个数据包单独装进批次发出去（IO 锁保护，可被其他会话广播调用）。
 func (s *Session) send(id uint32, body []byte) error {
+	dumpOutbound(id, body)
 	p := wire.PutHeader(nil, id, 0, 0)
 	s.ioMu.Lock()
 	defer s.ioMu.Unlock()

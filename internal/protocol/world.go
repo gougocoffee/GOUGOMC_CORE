@@ -588,22 +588,102 @@ func GameRulesChangedBody(rules []BoolGameRule) []byte {
 	return b
 }
 
-// SetActorDataBody 生成本地玩家的 SetActorData 负载：runtimeID + 元数据
-// （0=flags int64、4=名字 string）+ 空属性 + tick。元数据每项为
-// varuint32 键 + varuint32 类型 + uint8 旧类型 + 值（对照 gophertunnel EntityMetadata）。
-func SetActorDataBody(runtimeID uint64, name string) []byte {
+// 本地玩家元数据用的实体标志位（对照 gophertunnel EntityDataFlag 序号）。
+const (
+	EntityDataFlagShowName       uint64 = 1 << 14
+	EntityDataFlagAlwaysShowName uint64 = 1 << 15
+	EntityDataFlagClimb          uint64 = 1 << 19
+	EntityDataFlagBreathing      uint64 = 1 << 35
+	EntityDataFlagHasCollision   uint64 = 1 << 48
+	EntityDataFlagHasGravity     uint64 = 1 << 49
+)
+
+// LocalPlayerFlags 返回本地玩家应有的实体标志：名字牌 + 攀爬 + 呼吸 +
+// 碰撞 + 重力。缺 HasGravity/HasCollision 会让客户端认为本地玩家不受重力、
+// 不与方块碰撞——表现为取消飞行后不落地、悬停或缓慢上飘。
+func LocalPlayerFlags(hasCollision bool) uint64 {
+	f := EntityDataFlagShowName | EntityDataFlagAlwaysShowName |
+		EntityDataFlagClimb | EntityDataFlagBreathing | EntityDataFlagHasGravity
+	if hasCollision {
+		f |= EntityDataFlagHasCollision
+	}
+	return f
+}
+
+// SetActorDataBody 生成本地玩家的 SetActorData 负载，逐项对齐 dragonfly 的
+// parseEntityMetadata：0=flags、3=颜色索引、4=名字、7=氧气、8=效果色、
+// 9=效果氛围、15=值、26=玩家标志、38=缩放、42=最大氧气、53=宽、54=高、
+// 81=始终显示名字牌、84=计分板标签、92=标志二、129=已死亡、131=可见效果，
+// 末尾空属性列表 + tick。元数据每项为 varuint32 键 + varuint32 类型 +
+// uint8 旧类型 + 值（类型 0=byte、1=int16、2=int32(zigzag)、3=float32、
+// 4=string、7=int64(zigzag)）。
+func SetActorDataBody(runtimeID uint64, name string, hasCollision bool) []byte {
+	const (
+		tByte    = 0
+		tInt16   = 1
+		tInt32   = 2
+		tFloat32 = 3
+		tString  = 4
+		tInt64   = 7
+	)
+	item := func(b []byte, key, typ uint32) []byte {
+		b = putUvar32(b, key)
+		b = putUvar32(b, typ)
+		return append(b, byte(typ))
+	}
 	b := putUvar64(nil, runtimeID)
-	b = putUvar32(b, 2) // 两个元数据项
-	// 键 0：flags（int64=7）。
-	b = putUvar32(b, 0)
-	b = putUvar32(b, 7)
-	b = append(b, 7)
-	b = putZ64(b, 0)
-	// 键 4：名字（string=4）。
-	b = putUvar32(b, 4)
-	b = putUvar32(b, 4)
-	b = append(b, 4)
+	b = putUvar32(b, 17) // 十七个元数据项
+
+	b = item(b, 0, tInt64) // flags
+	b = putZ64(b, int64(LocalPlayerFlags(hasCollision)))
+
+	b = item(b, 3, tByte) // 颜色索引
+	b = append(b, 0)
+
+	b = item(b, 4, tString) // 名字（名字牌）
 	b = putString(b, name)
+
+	b = item(b, 7, tInt16) // 剩余氧气（300 = 15 秒）
+	b = putI16(b, 300)
+
+	b = item(b, 8, tInt32) // 效果颜色
+	b = putZ32(b, 0)
+
+	b = item(b, 9, tByte) // 效果氛围
+	b = append(b, 0)
+
+	b = item(b, 15, tInt32) // 值
+	b = putZ32(b, 0)
+
+	b = item(b, 26, tByte) // 玩家标志
+	b = append(b, 0)
+
+	b = item(b, 38, tFloat32) // 缩放
+	b = putF32(b, 1)
+
+	b = item(b, 42, tInt16) // 最大氧气
+	b = putI16(b, 300)
+
+	b = item(b, 53, tFloat32) // 碰撞箱宽
+	b = putF32(b, 0.6)
+
+	b = item(b, 54, tFloat32) // 碰撞箱高
+	b = putF32(b, 1.8)
+
+	b = item(b, 81, tByte) // 始终显示名字牌
+	b = append(b, 1)
+
+	b = item(b, 84, tString) // 计分板标签（空）
+	b = putString(b, "")
+
+	b = item(b, 92, tInt64) // 标志二
+	b = putZ64(b, 0)
+
+	b = item(b, 129, tByte) // 是否已死亡
+	b = append(b, 0)
+
+	b = item(b, 131, tInt64) // 可见效果位图（空）
+	b = putZ64(b, 0)
 	// 空实体属性：int 列表 0 + float 列表 0。
 	b = putUvar32(b, 0)
 	b = putUvar32(b, 0)

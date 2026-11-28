@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"gougomc/core/internal/protocol"
 	"gougomc/core/internal/world"
@@ -130,6 +131,9 @@ func (s *Session) sendChunkSubChunks(cx, cz int32) error {
 func (s *Session) playWorld() error {
 	s.announcePresence()
 	defer s.broadcastDeparture()
+	// 飞行切换后的短时 y 坐标跟踪：用于定位“取消飞行仍缓慢上升”。
+	var traceYUntil time.Time
+
 	for {
 		id, body, err := s.next()
 		if err != nil {
@@ -151,6 +155,12 @@ func (s *Session) playWorld() error {
 			x := math.Float32frombits(binary.LittleEndian.Uint32(body[8:12]))
 			y := math.Float32frombits(binary.LittleEndian.Uint32(body[12:16]))
 			z := math.Float32frombits(binary.LittleEndian.Uint32(body[16:20]))
+			if !traceYUntil.IsZero() && time.Now().Before(traceYUntil) {
+				flags := inputFlags(body)
+				mode, play, deltaY := authInputTail(body, flags)
+				s.logf("%s Y跟踪 flying=%v y=%.3f Δy=%.4f 输入=%d 游玩=%d 标志=%v",
+					s.remote, s.flying, y, deltaY, mode, play, flags)
+			}
 			s.setPos([3]float32{x, y, z})
 			s.broadcastMove([3]float32{x, y, z})
 			s.tryPickup([3]float32{x, y, z})
@@ -163,15 +173,17 @@ func (s *Session) playWorld() error {
 			for _, f := range inputFlags(body) {
 				switch f {
 				case protocol.InputFlagStartFlying:
-					s.logf("%s 标志 StartFlying", s.remote)
+					s.logf("%s 标志 StartFlying y=%.3f", s.remote, y)
 					if err := s.setFlying(true); err != nil {
 						return err
 					}
+					traceYUntil = time.Now().Add(4 * time.Second)
 				case protocol.InputFlagStopFlying:
-					s.logf("%s 标志 StopFlying", s.remote)
+					s.logf("%s 标志 StopFlying y=%.3f", s.remote, y)
 					if err := s.setFlying(false); err != nil {
 						return err
 					}
+					traceYUntil = time.Now().Add(4 * time.Second)
 				}
 			}
 		case protocol.PacketRequestAbility:
@@ -282,7 +294,8 @@ func (s *Session) setGameMode(mode int32) error {
 	if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, mode, s.flying)); err != nil {
 		return err
 	}
-	if err := s.send(protocol.PacketUpdatePlayerGameType, protocol.UpdatePlayerGameTypeBody(mode, 1, 0)); err != nil {
+	// 元数据里的碰撞位随模式变化（旁观不参与碰撞），需重发 SetActorData。
+	if err := s.send(protocol.PacketSetActorData, protocol.SetActorDataBody(1, s.Identity.DisplayName, mode != protocol.GameModeSpectator)); err != nil {
 		return err
 	}
 	s.logf("游戏模式切换为 %s(%d)", gameModeName(mode), mode)
@@ -363,6 +376,54 @@ func inputFlags(body []byte) []int32 {
 		b = b[n:]
 	}
 	return ids
+}
+
+// authInputTail 解析 PlayerAuthInput 标志列表之后的字段：InputMode、PlayMode，
+// 以及 δ 位置中的 y 分量（用于观察客户端自己上报的每 tick 位移）。解析失败返回 0。
+func authInputTail(body []byte, flags []int32) (inputMode, playMode uint32, deltaY float32) {
+	if len(body) < 32 {
+		return 0, 0, 0
+	}
+	b := body[32:]
+	count, n := binary.Uvarint(b)
+	if n <= 0 {
+		return 0, 0, 0
+	}
+	b = b[n:]
+	for i := uint64(0); i < count; i++ {
+		_, n := getZ32(b)
+		if n <= 0 {
+			return 0, 0, 0
+		}
+		b = b[n:]
+	}
+	// InputMode、PlayMode 均为 varuint32；随后 InteractionModel varint32、InteractPitch、
+	// InteractYaw 各 4 字节，Tick 为 varuint64，然后才是 δ 位置（Vec3）。
+	im, n := binary.Uvarint(b)
+	if n <= 0 {
+		return 0, 0, 0
+	}
+	b = b[n:]
+	pm, n := binary.Uvarint(b)
+	if n <= 0 {
+		return uint32(im), 0, 0
+	}
+	b = b[n:]
+	_, n = getZ32(b)
+	if n <= 0 {
+		return uint32(im), uint32(pm), 0
+	}
+	b = b[n:]
+	if len(b) < 8 {
+		return uint32(im), uint32(pm), 0
+	}
+	b = b[8:]
+	_, n = binary.Uvarint(b)
+	if n <= 0 || len(b[n:]) < 12 {
+		return uint32(im), uint32(pm), 0
+	}
+	b = b[n:]
+	return uint32(im), uint32(pm), math.Float32frombits(binary.LittleEndian.Uint32(b[4:8]))
 }
 
 // getZ32 读取一个 zigzag varint32，返回值与消耗字节数。

@@ -104,9 +104,6 @@ func (s *Session) enterWorld() error {
 			if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, false)); err != nil {
 				return fmt.Errorf("进世界: 发送能力: %w", err)
 			}
-			if err := s.send(protocol.PacketUpdatePlayerGameType, protocol.UpdatePlayerGameTypeBody(s.gameMode, 1, 0)); err != nil {
-				return fmt.Errorf("进世界: 发送本地玩家游戏模式: %w", err)
-			}
 			if err := s.send(protocol.PacketText, protocol.TextSystemBody("当前为创造模式，双击跳跃可飞行。输入 /gamemode <生存|创造|冒险|旁观> 切换模式。")); err != nil {
 				return fmt.Errorf("进世界: 发送模式提示: %w", err)
 			}
@@ -138,7 +135,7 @@ func (s *Session) enterWorld() error {
 			// 本地玩家元数据：名字牌。
 			// 注意：PlayerList(63) 含皮肤的编码与 1.26.60 客户端不符（invalid enum value），
 			// 暂不下发，单人服务端本地玩家仍用自身皮肤渲染。待单独核对皮肤结构后再补。
-			if err := s.send(protocol.PacketSetActorData, protocol.SetActorDataBody(1, s.Identity.DisplayName)); err != nil {
+			if err := s.send(protocol.PacketSetActorData, protocol.SetActorDataBody(1, s.Identity.DisplayName, s.gameMode != protocol.GameModeSpectator)); err != nil {
 				return fmt.Errorf("进世界: 发送玩家元数据: %w", err)
 			}
 			scx, scz := spawn[0]>>4, spawn[2]>>4
