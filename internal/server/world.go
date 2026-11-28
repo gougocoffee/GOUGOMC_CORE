@@ -128,11 +128,9 @@ func (s *Session) enterWorld() error {
 			})); err != nil {
 				return fmt.Errorf("进世界: 发送游戏规则: %w", err)
 			}
-			// 玩家列表：自条目（含皮肤），让 Tab 列表与第三人称皮肤一致。
-			if err := s.send(protocol.PacketPlayerList, protocol.PlayerListBody(parseUUID(s.Identity.UUID), 1, s.Identity.DisplayName, s.Identity.XUID, 0)); err != nil {
-				return fmt.Errorf("进世界: 发送玩家列表: %w", err)
-			}
 			// 本地玩家元数据：名字牌。
+			// 注意：PlayerList(63) 含皮肤的编码与 1.26.60 客户端不符（invalid enum value），
+			// 暂不下发，单人服务端本地玩家仍用自身皮肤渲染。待单独核对皮肤结构后再补。
 			if err := s.send(protocol.PacketSetActorData, protocol.SetActorDataBody(1, s.Identity.DisplayName)); err != nil {
 				return fmt.Errorf("进世界: 发送玩家元数据: %w", err)
 			}
