@@ -220,6 +220,12 @@ func (c *Client) ResourcePacks(cache bool) error {
 
 // EnterWorld 读到 StartGame 后请求视距、等出生状态、宣告本地玩家初始化。
 func (c *Client) EnterWorld(radius uint32) error {
+	return c.EnterWorldWithHook(radius, nil)
+}
+
+// EnterWorldWithHook 与 EnterWorld 相同，但在发送 SetLocalPlayerAsInitialised 前调用 hook，
+// 用于模拟真机在进世界完成前就请求子区块/回复 blob 缓存状态的行为。
+func (c *Client) EnterWorldWithHook(radius uint32, hook func() error) error {
 	for {
 		id, _, err := c.next()
 		if err != nil {
@@ -239,6 +245,11 @@ func (c *Client) EnterWorld(radius uint32) error {
 		}
 		if id == 2 && len(body) >= 4 && binary.BigEndian.Uint32(body) == 3 {
 			break
+		}
+	}
+	if hook != nil {
+		if err := hook(); err != nil {
+			return err
 		}
 	}
 	return c.send(protocol.PacketSetLocalPlayerAsInitialised, nil)

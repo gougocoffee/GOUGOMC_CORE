@@ -55,7 +55,44 @@ func idleFor(c *testclient.Client, pos [3]float32, d time.Duration) {
 	}
 }
 
-// TestFakeClientChunksFillRadius  standing still 时区块应铺满视距，而非只有出生点 9 个。
+// TestEarlySubChunkRequestBeforeInitialised 真机会在本地玩家初始化前请求子区块，
+// 服务端必须即时应答，不能把这些首批请求当进世界杂包丢弃。
+func TestEarlySubChunkRequestBeforeInitialised(t *testing.T) {
+	wp, err := world.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, pipe := testclient.NewPipe()
+	go func() {
+		sess, err := server.Login(srv, func(string, ...any) {})
+		if err != nil {
+			return
+		}
+		sess.SetWorld(wp)
+		_ = sess.Serve()
+	}()
+	c := testclient.New(pipe)
+	defer c.Stop()
+	if err := c.Login(); err != nil {
+		t.Fatal("login:", err)
+	}
+	if err := c.ResourcePacks(true); err != nil {
+		t.Fatal("resourcepacks:", err)
+	}
+	if err := c.EnterWorldWithHook(8, func() error {
+		return c.SubChunkRequest([3]int32{0, 0, 0}, [][3]int8{{0, -4, 0}, {1, -4, 0}, {0, -4, 1}})
+	}); err != nil {
+		t.Fatal("enterworld:", err)
+	}
+	c.StartReader()
+	sp := wp.Spawn()
+	idleFor(c, [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}, 100*time.Millisecond)
+	_, sub, _ := c.Stats()
+	if sub == 0 {
+		t.Fatal("初始化前的 SubChunkRequest 被丢弃，没有收到 SubChunk 应答")
+	}
+}
+
 func TestFakeClientChunksFillRadius(t *testing.T) {
 	c, wp := runSession(t, false, 8)
 	defer c.Stop()

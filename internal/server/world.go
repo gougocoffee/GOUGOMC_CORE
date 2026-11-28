@@ -156,6 +156,17 @@ func (s *Session) enterWorld() error {
 			return nil
 		case protocol.PacketClientCacheStatus:
 			s.handleClientCacheStatus(body)
+		case protocol.PacketSubChunkRequest:
+			// 客户端在 SetLocalPlayerAsInitialised 之前就会请求第一批子区块；
+			// 这些请求不能丢，否则除出生点外的区块会永久等待、地面不铺开。
+			if err := s.handleSubChunkRequest(body); err != nil {
+				return fmt.Errorf("进世界: 应答子区块请求: %w", err)
+			}
+		case protocol.PacketClientCacheBlobStatus:
+			// 同理，早期 blob 缺失必须立即补发，不能等到进入游戏循环。
+			if err := s.handleClientCacheBlobStatus(body); err != nil {
+				return fmt.Errorf("进世界: 应答缓存缺失: %w", err)
+			}
 		default:
 			s.logf("%s 进世界阶段收到包 id=%d，忽略", s.remote, id)
 		}
