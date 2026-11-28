@@ -14,9 +14,13 @@ import (
 // useBlobCache 决定是否走客户端 blob 缓存（dragonfly 的 sendBlobHashes 路径）。
 // 关掉时走 dragonfly 的经典路径 sendNetworkChunk：LevelChunk 只带群系、CacheEnabled=false，
 // 子区块应答把负载整段内联进 SubChunkEntry，完全不依赖客户端的持久缓存。
-// 真机上开着缓存时，客户端对每个哈希都回"已持有"（缺失=0），但地面只在极小一片渲染；
-// 内联路径每次都把方块数据实打实送一遍，用于排除"缓存里的旧负载没被应用"。
-const useBlobCache = true
+// 真机实证（2026-11-29 00:29 会话）：开缓存时客户端对我们每个子区块哈希都回"已持有"
+// （BlobStatus 缺失=0、命中 12/8/7…，共 279 个包），于是它根本不来索取子区块——714 列
+// 只发了 228 个 175 请求，其余列永远没有方块数据，出生点周围就是一圈洞。超平坦世界里
+// 每列子区块负载完全相同、哈希也就完全相同，客户端持久缓存里那条记录一旦残留就会
+// 一直"命中"。因此这里强制关掉 blob 缓存，只走 dragonfly 的 sendNetworkChunk 分支：
+// 58 带 CacheEnabled=false，174 应答把子区块负载整段内联。
+const useBlobCache = false
 
 // packetPlayerAuthInput 是客户端每 tick 上报的移动/输入包。
 const packetPlayerAuthInput = 144
