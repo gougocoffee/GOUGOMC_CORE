@@ -174,3 +174,118 @@ func TestSCTPRoundTripChecksum(t *testing.T) {
 	}
 	_ = bytes.Equal
 }
+
+// 发送窗口：大消息受 cwnd 节流，SACK 推进窗口后继续交付，全部确认后 pending 清空。
+func TestSCTPSendWindow(t *testing.T) {
+	a := newSCTPAssoc(5000, nopTrace)
+	init, _ := hex.DecodeString(realInitHex)
+	var out [][]byte
+	if _, err := a.handle(init, &out); err != nil {
+		t.Fatal(err)
+	}
+	_, _, _, chunks, _ := parseSCTP(out[0])
+	body := chunks[0].value
+	aTag := binary.BigEndian.Uint32(body[0:4])
+	var cookie []byte
+	for r := body[16:]; len(r) >= 4; {
+		n := int(binary.BigEndian.Uint16(r[2:4]))
+		if binary.BigEndian.Uint16(r[0:2]) == sctpParamStateCookie {
+			cookie = r[4:n]
+		}
+		r = r[(n+3)&^3:]
+	}
+	out = nil
+	ce := buildSCTP(nil, 5000, 5000, aTag, [][]byte{appendSCTPChunk(nil, sctpChunkCookieEcho, 0, cookie)})
+	if _, err := a.handle(ce, &out); err != nil || !a.established() {
+		t.Fatalf("握手: err=%v established=%v", err, a.established())
+	}
+	_, _, _, ck, _ := parseSCTP(out[0])
+	if len(ck) != 1 || ck[0].typ != sctpChunkCookieAck {
+		t.Fatal("期望 COOKIE-ACK")
+	}
+
+	firstTSN := a.myNextTSN
+	maxSent := firstTSN - 1
+	payload := make([]byte, 600*1024)
+	out = nil
+	a.send(0, sctpPPIDBinary, payload, &out)
+	for _, p := range out {
+		_, _, _, dc, _ := parseSCTP(p)
+		for _, c := range dc {
+			if c.typ == sctpChunkData {
+				if tsn := binary.BigEndian.Uint32(c.value[0:4]); tsn > maxSent {
+					maxSent = tsn
+				}
+			}
+		}
+	}
+	if a.flightBytes > a.cwnd+sctpMaxChunkPayload+24 {
+		t.Errorf("在途字节 %d 超过窗口 %d（允许超出一个段）", a.flightBytes, a.cwnd)
+	}
+	if len(a.pending) == 0 {
+		t.Fatal("大消息应被窗口节流，pending 不应为空")
+	}
+	if len(out) == 0 || len(out) >= 546 {
+		t.Errorf("首批应只发窗口内的段（约 30），实发 %d", len(out))
+	}
+
+	// 逐轮确认已发出的段（发送顺序即 TSN 顺序，cum 直接取已发最大值），直到全部交付。
+	for rounds := 0; len(a.pending) > 0 || len(a.outQueue) > 0; rounds++ {
+		if rounds > 3000 {
+			t.Fatalf("窗口推进未收敛: pending=%d outQueue=%d flight=%d cwnd=%d maxSent-firstTSN=%d", len(a.pending), len(a.outQueue), a.flightBytes, a.cwnd, maxSent-firstTSN+1)
+		}
+		if rounds < 8 {
+			t.Logf("round %d: pending=%d outQueue=%d flight=%d cwnd=%d maxSent-firstTSN=%d", rounds, len(a.pending), len(a.outQueue), a.flightBytes, a.cwnd, maxSent-firstTSN+1)
+		}
+		out = nil
+		a.flush(&out)
+		for _, p := range out {
+			_, _, _, dc, perr := parseSCTP(p)
+			if perr != nil {
+				t.Logf("round %d parse err: %v 头: % x", rounds, perr, p[:min(len(p), 20)])
+			}
+			for _, c := range dc {
+				if c.typ == sctpChunkData {
+					if tsn := binary.BigEndian.Uint32(c.value[0:4]); tsn > maxSent {
+						maxSent = tsn
+					}
+				}
+			}
+		}
+		var sv []byte
+		sv = binary.BigEndian.AppendUint32(sv, maxSent)
+		sv = binary.BigEndian.AppendUint32(sv, 1<<20)
+		sv = binary.BigEndian.AppendUint16(sv, 0)
+		sv = binary.BigEndian.AppendUint16(sv, 0)
+		pkt := buildSCTP(nil, 5000, 5000, aTag, [][]byte{appendSCTPChunk(nil, sctpChunkSack, 0, sv)})
+		if _, err := a.handle(pkt, &out); err != nil {
+			t.Fatal(err)
+		}
+		// handle 内 flush 放行的新段也要计入已发，下一轮 SACK 才能确认它们。
+		for _, p := range out {
+			_, _, _, dc, _ := parseSCTP(p)
+			for _, c := range dc {
+				if c.typ == sctpChunkData {
+					if tsn := binary.BigEndian.Uint32(c.value[0:4]); tsn > maxSent {
+						maxSent = tsn
+					}
+				}
+			}
+		}
+	}
+	if a.flightBytes != 0 {
+		t.Errorf("全部确认后 flightBytes = %d", a.flightBytes)
+	}
+
+	// 超时重传：未确认的段在时限后重发，且重传伴随窗口收缩。
+	out = nil
+	a.send(0, sctpPPIDBinary, []byte("retransmit-me"), &out)
+	out = nil
+	a.retransmit(time.Now().Add(2*time.Second), &out)
+	if len(out) != 1 {
+		t.Errorf("超时应重传 1 个包，得 %d", len(out))
+	}
+	if a.cwnd < sctpInitCwnd {
+		t.Errorf("重传后窗口 %d 不应低于初始值 %d", a.cwnd, sctpInitCwnd)
+	}
+}

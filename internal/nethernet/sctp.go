@@ -37,6 +37,11 @@ const (
 	sctpMaxChunkPayload = 1100 // 单个 DATA 分片的用户数据上限，留出记录与包头的余量
 	sctpOurRwnd         = 1 << 20
 	sctpRetransmitAfter = time.Second
+
+	// 发送窗口（字节）。实测（2026-11-29）：600 列区块一口气全部写出，UDP 链路大
+	// 量丢包，客户端表现为成片空洞 + 持续“区块仍在加载”；限制在途字节后按确认推进。
+	sctpInitCwnd = 32 * 1024
+	sctpMaxCwnd  = 512 * 1024
 )
 
 var crc32cTable = func() [256]uint32 {
@@ -208,6 +213,13 @@ type sctpAssoc struct {
 	delivered  []SCTPMessage
 	cookieKey  [32]byte
 	tracef     func(string, ...any)
+
+	// 发送窗口状态：pending 是受窗口限制还没写出的 DATA；flightBytes 是已写
+	// 出、还没被 SACK 确认的字节数；cwnd 是拥塞窗口上限。没有窗口时一次性把
+	// 几 MB 写进 UDP，真机 WiFi 链路大量丢包，客户端收到的区块成片缺失。
+	pending     []*sctpOutData
+	flightBytes int
+	cwnd        int
 }
 
 func newSCTPAssoc(port uint16, tracef func(string, ...any)) *sctpAssoc {
@@ -262,7 +274,7 @@ func (a *sctpAssoc) handle(b []byte, out *[][]byte) ([]SCTPMessage, error) {
 			}
 		case sctpChunkSack:
 			if a.state == 2 {
-				a.onSack(c.value)
+				a.onSack(c.value, out)
 			}
 		case sctpChunkData:
 			if a.state == 2 && vtag == a.localTag {
@@ -355,7 +367,7 @@ func (a *sctpAssoc) onCookieEcho(v []byte, out *[][]byte) error {
 	return nil
 }
 
-func (a *sctpAssoc) onSack(v []byte) {
+func (a *sctpAssoc) onSack(v []byte, out *[][]byte) {
 	if len(v) < 12 {
 		return
 	}
@@ -376,15 +388,29 @@ func (a *sctpAssoc) onSack(v []byte) {
 		}
 		return false
 	}
+	ackedBytes := 0
 	kept := a.outQueue[:0]
 	for _, d := range a.outQueue {
 		if acked(d.tsn) {
 			d.acked = true
+			ackedBytes += len(d.payload) + 24
 			continue
 		}
 		kept = append(kept, d)
 	}
 	a.outQueue = kept
+	if ackedBytes > 0 {
+		// 慢启动：确认多少字节窗口就涨多少，封顶后线性推进；同时释放窗口内的 pending。
+		a.flightBytes -= ackedBytes
+		if a.flightBytes < 0 {
+			a.flightBytes = 0
+		}
+		a.cwnd += ackedBytes
+		if a.cwnd > sctpMaxCwnd {
+			a.cwnd = sctpMaxCwnd
+		}
+		a.flush(out)
+	}
 }
 
 func (a *sctpAssoc) sendSack(out *[][]byte) {
@@ -527,11 +553,26 @@ func (a *sctpAssoc) send(stream uint16, ppid uint32, data []byte, out *[][]byte)
 		}
 		d := &sctpOutData{tsn: a.myNextTSN, stream: stream, ssn: ssn, ppid: ppid, flags: flags, payload: part, lastSent: time.Now()}
 		a.myNextTSN++
-		a.outQueue = append(a.outQueue, d)
-		a.writeData(out, d)
+		a.pending = append(a.pending, d)
 		if end == len(data) {
 			break
 		}
+	}
+	a.flush(out)
+}
+
+// flush 把发送窗口允许的 pending DATA 写出去。对照真实 SCTP 的拥塞窗口：
+// 没有窗口时一次灌几 MB 进 UDP，真机 WiFi 链路大量丢包，客户端收到的区块成片缺失。
+func (a *sctpAssoc) flush(out *[][]byte) {
+	if a.cwnd == 0 {
+		a.cwnd = sctpInitCwnd
+	}
+	for len(a.pending) > 0 && a.flightBytes < a.cwnd {
+		d := a.pending[0]
+		a.pending = a.pending[1:]
+		a.flightBytes += len(d.payload) + 24
+		a.writeData(out, d)
+		a.outQueue = append(a.outQueue, d)
 	}
 }
 
@@ -547,14 +588,24 @@ func (a *sctpAssoc) writeData(out *[][]byte, d *sctpOutData) {
 	d.lastSent = time.Now()
 }
 
-// retransmit 把超过重传时限还没被确认的 DATA 再发一遍。由读循环每次收到包时顺带调用。
+// retransmit 把超过重传时限还没被确认的 DATA 再发一遍。由读循环每次收到包时顺带调用，
+// 也由 Peer 的独立定时器定时调用（客户端加载区块期间可能暂停发包，只靠收包驱动会
+// 让丢失的段永远补不回来）。重传意味着链路丢包，发送窗口收缩一半，避免重传风暴。
 func (a *sctpAssoc) retransmit(now time.Time, out *[][]byte) {
 	if a.state != 2 {
 		return
 	}
+	re := false
 	for _, d := range a.outQueue {
 		if !d.acked && now.Sub(d.lastSent) >= sctpRetransmitAfter {
+			if !re {
+				re = true
+				a.cwnd = max(sctpInitCwnd, a.cwnd/2)
+			}
 			a.writeData(out, d)
 		}
+	}
+	if re {
+		a.flush(out)
 	}
 }

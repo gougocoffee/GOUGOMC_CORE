@@ -357,6 +357,7 @@ func (p *Peer) handleDTLS(b []byte, from *net.UDPAddr) {
 	}
 	if p.dtls.Established() && p.dtlsEstablished.CompareAndSwap(false, true) {
 		p.listener.logf("NetherNet DTLS 握手完成 %s 客户端=%s（进入 SCTP 数据通道阶段）", p.LocalAddr(), from)
+		go p.sctpTimerLoop()
 	}
 	for _, a := range app {
 		p.handleSCTP(a, from)
@@ -575,4 +576,46 @@ func (t *channelTransport) RemoteAddr() net.Addr {
 // isDTLSRecord 判断数据报是不是 DTLS 记录层报文。
 func isDTLSRecord(b []byte) bool {
 	return len(b) >= 13 && b[0] >= 20 && b[0] <= 23 && b[1] == 0xfe && (b[2] == 0xfd || b[2] == 0xff)
+}
+
+// sctpTimerLoop 以固定节奏驱动 SCTP 的超时重传与窗口放行，不再依赖"收到客户端包"
+// 才顺带触发：客户端加载区块期间会停止发送，丢失的段如果只在收包时补，就永远补
+// 不回来，真机表现就是成片空洞 + 持续"区块仍在加载"。
+func (p *Peer) sctpTimerLoop() {
+	t := time.NewTicker(200 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-p.closed:
+			return
+		case <-t.C:
+		}
+		p.sendMu.Lock()
+		if !p.dtls.Established() {
+			p.sendMu.Unlock()
+			continue
+		}
+		from := p.remote.Load()
+		if from == nil {
+			p.sendMu.Unlock()
+			continue
+		}
+		var sout [][]byte
+		p.sctp.retransmit(time.Now(), &sout)
+		p.sctp.flush(&sout)
+		for _, pkt := range sout {
+			rec, werr := p.dtlsSend.writeRecord(nil, recordApplicationData, pkt)
+			if werr != nil {
+				p.sendMu.Unlock()
+				p.close("加密 SCTP 回包失败: " + werr.Error())
+				return
+			}
+			if _, werr := p.conn.WriteTo(rec, from); werr != nil {
+				p.sendMu.Unlock()
+				p.close("发送 SCTP 回包失败: " + werr.Error())
+				return
+			}
+		}
+		p.sendMu.Unlock()
+	}
 }
