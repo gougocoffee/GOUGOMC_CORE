@@ -86,17 +86,17 @@ func TestStreamChunksBudgetAndCircle(t *testing.T) {
 			t.Fatal("中心区块未变时不应发送发布范围更新")
 		}
 	}
-	// 圆外区块 (2,2)：dx²+dz²=8 > r²=4，连发多 tick 也不应出现。
+	// 圆外区块 (4,4)：dx²+dz²=32 > r²=16（视距 2 + 外圈 2 环），连发多 tick 也不应出现。
 	for i := 0; i < 10; i++ {
 		if err := s.streamChunks(0, 0, [3]int32{0, 6, 0}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if s.sentChunks[[2]int32{2, 2}] {
-		t.Fatal("圆外区块 (2,2) 不应被补发")
+	if s.sentChunks[[2]int32{4, 4}] {
+		t.Fatal("圆外区块 (4,4) 不应被补发")
 	}
-	if !s.sentChunks[[2]int32{2, 0}] || !s.sentChunks[[2]int32{0, 2}] {
-		t.Fatal("圆内轴向区块 (2,0)/(0,2) 应被补发")
+	if !s.sentChunks[[2]int32{2, 2}] || !s.sentChunks[[2]int32{4, 0}] {
+		t.Fatal("圆内区块 (2,2)/(4,0) 应被补发")
 	}
 }
 
@@ -210,5 +210,34 @@ func TestParseUUID(t *testing.T) {
 	}
 	if parseUUID("bad") != [16]byte{} {
 		t.Fatal("非法 UUID 应返回全零")
+	}
+}
+
+// TestParseChunkRadiusZigzag 锁死视距请求的 zigzag 语义：真机上报的原始字节是
+// 0x0A（= 5 区块），按无符号变长解析会读成 10，发布范围随之翻倍成 160 格，
+// 客户端只有 80 格的方块，80 格外就成了虚空。
+func TestParseChunkRadiusZigzag(t *testing.T) {
+	cases := []struct {
+		body []byte
+		want uint32
+	}{
+		{[]byte{0x0A}, 5},  // 客户端默认视距 5
+		{[]byte{0x0C}, 6},  // zigzag(6)=12
+		{[]byte{0x10}, 8},  // zigzag(8)=16
+		{[]byte{0x04}, 4},  // 下限钳制
+		{[]byte{0x50}, 16}, // zigzag(40)=80，超上限钳制到 16
+	}
+	for _, c := range cases {
+		got, err := parseChunkRadius(c.body)
+		if err != nil {
+			t.Fatalf("% x 解析失败: %v", c.body, err)
+		}
+		if got != c.want {
+			t.Fatalf("% x = %d，期望 %d", c.body, got, c.want)
+		}
+	}
+	// 下发的 ChunkRadiusUpdated 必须与真机抓包同字节（5 → 0x0A）。
+	if b := wire.PutZigzag32(nil, 5); len(b) != 1 || b[0] != 0x0A {
+		t.Fatalf("PutZigzag32(5) = % x，期望 0a", b)
 	}
 }

@@ -31,6 +31,24 @@ func Uint32(b []byte) (uint32, []byte, error) {
 	return uint32(v), b[n:], nil
 }
 
+// PutZigzag32 把一个 zigzag 变长的 32 位整数追加到 dst 末尾。
+// 协议里带符号的变长整数都用 zigzag 编码（RequestChunkRadius 的半径就是）。
+func PutZigzag32(dst []byte, x int32) []byte {
+	return binary.AppendVarint(dst, int64(x))
+}
+
+// Zigzag32 从 b 的开头读出一个 zigzag 变长的 32 位整数。
+func Zigzag32(b []byte) (int32, []byte, error) {
+	v, n := binary.Varint(b)
+	if n <= 0 {
+		return 0, b, fmt.Errorf("%w: 变长整数", ErrTruncated)
+	}
+	if v > math.MaxInt32 || v < math.MinInt32 {
+		return 0, b, fmt.Errorf("%w: 变长整数超出 32 位: %d", ErrMalformed, v)
+	}
+	return int32(v), b[n:], nil
+}
+
 // PutString 把一个带长度前缀的字符串追加到 dst 末尾。
 func PutString(dst []byte, s string) []byte {
 	dst = PutUint32(dst, uint32(len(s)))

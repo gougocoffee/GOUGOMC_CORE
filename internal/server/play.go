@@ -20,6 +20,9 @@ const packetText = 9
 // chunksPerTick 限制每个输入包最多补发的区块数，避免一次性灌满可靠通道。
 const chunksPerTick = 8
 
+// chunkStreamPadding 是补发区块时在协商视距外多铺的环数。
+const chunkStreamPadding int32 = 2
+
 // sendChunk 下发一个区块。统一走全量内联 LevelChunk（SubChunkCount=24 + 全部子区块
 // + 群系）。真机实证：blob 缓存路径在部分客户端上只渲染出生点（缓存数据握手不可靠），
 // 而全量内联在所有已测客户端上都能铺满视距，故忽略 ClientCacheStatus 一律内联。
@@ -450,7 +453,9 @@ func (s *Session) streamChunks(cx, cz int32, blockPos [3]int32) error {
 		s.logf("%s 移动到区块 %d,%d，已下发 %d 个区块", s.remote, cx, cz, len(s.sentChunks))
 		s.lastCenter = [2]int32{cx, cz}
 	}
-	r := int32(s.viewRadius)
+	// 视距按协商值，外圈再多铺 2 环（对照 dragonfly：它给客户端报 5 区块、
+	// 实际补发到 7 环），避免最外圈因为缺邻居而露缝。
+	r := int32(s.viewRadius) + chunkStreamPadding
 	budget := chunksPerTick
 	// 按切比雪夫环由近及远遍历，圆内（dx²+dz²<=r²）的未发区块优先补发。
 	for d := int32(0); d <= r && budget > 0; d++ {

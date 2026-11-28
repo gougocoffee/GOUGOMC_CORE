@@ -72,22 +72,16 @@ func (s *Session) enterWorld() error {
 			reason, message := parseDisconnect(body)
 			return fmt.Errorf("进世界: 客户端断开（原因 %d）%s", reason, message)
 		case protocol.PacketRequestChunkRadius:
-			radius, _, err := wire.Uint32(body)
+			radius, err := parseChunkRadius(body)
 			if err != nil {
 				return fmt.Errorf("进世界: 读视距请求: %w", err)
 			}
-			if radius < 4 {
-				radius = 4
-			}
-			if radius > 16 {
-				radius = 16
-			}
-			if err := s.send(protocol.PacketChunkRadiusUpdated, wire.PutUint32(nil, radius)); err != nil {
+			if err := s.send(protocol.PacketChunkRadiusUpdated, wire.PutZigzag32(nil, int32(radius))); err != nil {
 				return fmt.Errorf("进世界: 发送视距: %w", err)
 			}
 			s.viewRadius = radius
 			s.sentChunks = map[[2]int32]bool{}
-			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(spawn, radius<<4)); err != nil {
+			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(spawn, uint32(radius)<<4)); err != nil {
 				return fmt.Errorf("进世界: 发送区块发布范围: %w", err)
 			}
 			// 出生状态必须在区块之前发出：客户端收到它才肯完成本地玩家初始化，
@@ -171,6 +165,24 @@ func (s *Session) enterWorld() error {
 }
 
 // parseUUID 把带连字符的 UUID 字符串解析为 16 字节；失败时返回全零。
+// parseChunkRadius 解析 RequestChunkRadius 的半径。半径是 zigzag 变长整数
+// （客户端默认 5，原始字节 0x0A）。按无符号变长整数解析会读成 10，内部视距
+// 翻倍，发布范围随之变成 160 格，而客户端实际只持有 5 区块（80 格）的方块，
+// 80 格外全是虚空——就是"地面不铺开 / 楔形草地"的真因。
+func parseChunkRadius(body []byte) (uint32, error) {
+	radius, _, err := wire.Zigzag32(body)
+	if err != nil {
+		return 0, err
+	}
+	if radius < 4 {
+		radius = 4
+	}
+	if radius > 16 {
+		radius = 16
+	}
+	return uint32(radius), nil
+}
+
 func parseUUID(s string) [16]byte {
 	var out [16]byte
 	raw, err := hex.DecodeString(strings.ReplaceAll(s, "-", ""))
