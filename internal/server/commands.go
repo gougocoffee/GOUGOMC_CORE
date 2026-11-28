@@ -103,8 +103,48 @@ func (s *Session) handleCommand(fields []string) error {
 		}
 		return s.reply("世界已保存到 LevelDB")
 
+	case "give":
+		if len(fields) < 2 {
+			return s.reply("用法：/give <物品名> [数量]")
+		}
+		name := fields[1]
+		if !strings.HasPrefix(name, "minecraft:") {
+			name = "minecraft:" + name
+		}
+		id, ok := protocol.ItemNetworkID(name)
+		if !ok {
+			return s.reply("未知物品：" + fields[1])
+		}
+		count := 1
+		if len(fields) >= 3 {
+			v, err := strconv.Atoi(fields[2])
+			if err != nil || v < 1 {
+				return s.reply("数量不是正整数：" + fields[2])
+			}
+			count = v
+		}
+		if count > 64*36 {
+			count = 64 * 36
+		}
+		added := 0
+		for i := 0; i < count; i++ {
+			if !s.addItem(id) {
+				break
+			}
+			added++
+		}
+		s.syncInventory()
+		return s.reply(fmt.Sprintf("已给予 %s ×%d", name, added))
+
+	case "clear":
+		for i := range s.inventory {
+			s.inventory[i] = protocol.InvSlot{}
+		}
+		s.syncInventory()
+		return s.reply("背包已清空")
+
 	case "help", "?":
-		return s.reply("可用指令：/help /ver /about /seed /gamemode /tp /spawn /time set /save\n模式可用 生存/创造/冒险/旁观 或 0-3")
+		return s.reply("可用指令：/help /ver /about /seed /gamemode /tp /spawn /time set /save /give /clear\n模式可用 生存/创造/冒险/旁观 或 0-3")
 
 	default:
 		return s.reply("未知指令：/" + fields[0] + "，输入 /help 查看可用指令")

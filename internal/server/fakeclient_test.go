@@ -318,6 +318,32 @@ func TestFakeClientPickupInventory(t *testing.T) {
 	t.Fatalf("拾取后背包首槽非泥土, hotbar=%v", c.HotbarFirst())
 }
 
+// TestFakeClientGiveClear  /give 泥土应进背包首槽，/clear 应清空。
+func TestFakeClientGiveClear(t *testing.T) {
+	c, _ := runSession(t, false, 4)
+	defer c.Stop()
+	_ = c.Command("/give dirt 5")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h := c.HotbarFirst(); h != nil && *h == 3 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if h := c.HotbarFirst(); h == nil || *h != 3 {
+		t.Fatalf("/give 后首槽非泥土, hotbar=%v", h)
+	}
+	_ = c.Command("/clear")
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h := c.HotbarFirst(); h != nil && *h == 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("/clear 后首槽未清空, hotbar=%v", c.HotbarFirst())
+}
+
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
