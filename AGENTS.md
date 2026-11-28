@@ -13,7 +13,8 @@
 - 提交链：`123c990`(进世界0.8)→`f0694ce`(流式0.9)→`3f573a1`(游戏模式0.10)→`e9b340f`(世界状态0.11)→`bf7066b`(移除PlayerList)→`96dd3e3`(超平坦0.12)→`d36308e`(完整注册表0.13)→`630c74b`(文档)→`a1649e4`(LevelDB阶段1)→`b70319e`(SSTable阶段2)→`86c7329`(DB引擎阶段3-5)→`bdb9323`/`c49dcde`(文档)→`5312df0`(世界加载/持久化#21+方块挖放#19, 0.14)。
 - 真机已验证：NetherNet 进世界、行走、流式区块、创造飞行、`/gamemode` 四模式、超平坦、创造背包全物品。
 - **0.14 新增**：`internal/nbt`(三模式NBT)、`internal/block`(23960方块状态注册表)、`internal/world`(提供器：读level.dat/子区块1/8/9/群系、超平坦生成、挖放写回版本9)、`-world`旗标、InventoryTransaction挖放权威+UpdateBlock。真实BDS世界「忆江南」全管线 oracle 验证47点0失败；挖放解析器经 gophertunnel 向量交叉验证、服务端落块单测验证（**真机待验**）。
-- 提交链：…`8cad9d1`(假客户端+区块内联)→`0451a4d`(/tp /spawn /time /save)→`4574815`(多人hub广播)。
+- 提交链：…`4574815`(多人hub广播)→`3dfd6f5`(生存摔落/血量/重生)。
+- **生存**：`internal/server/survival.go` 摔落>3格扣血、血量属性、死亡自动重生；创造/旁观/飞行免疫。
 - **多人**：`internal/server/hub.go` 跨会话广播 方块编辑+聊天；Session.ioMu 保并发安全。玩家可见性(AddPlayer/皮肤)/实体掉落仍缺（#26/#15）。
 - **命令**：/gamemode /tp /spawn /time set /save /seed /ver /about /help。
 - **假客户端自测**：`internal/testclient`（内存管道+离线自签ES384），`internal/server/fakeclient_test.go` 回归 登录/进世界/区块铺满/飞行双路径。`go test -run TestFakeClient ./internal/server/`。
