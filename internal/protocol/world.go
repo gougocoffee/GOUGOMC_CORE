@@ -134,10 +134,14 @@ func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, ge
 	b = append(b, 0)          // AllowAnonymousBlockDropsInEditorWorlds
 	b = wire.PutString(b, "") // LevelID（对照 dragonfly 留空）
 	b = wire.PutString(b, worldName)
-	b = wire.PutString(b, "")                                     // TemplateContentIdentity
-	b = append(b, 0)                                              // Trial
-	b = putZ32(b, 0)                                              // PlayerMovementSettings.RewindHistorySize
-	b = append(b, 1)                                              // ServerAuthoritativeBlockBreaking
+	b = wire.PutString(b, "") // TemplateContentIdentity
+	b = append(b, 0)          // Trial
+	b = putZ32(b, 0)          // PlayerMovementSettings.RewindHistorySize
+	// ServerAuthoritativeBlockBreaking 关掉：打开后客户端不再发 InventoryTransaction(30)，
+	// 只在 PlayerAuthInput 的 BlockActions 里上报 Start/StopBreak，我们还没解析那一段，
+	// 服务端就永远不确认 → 创造模式挖方块纹丝不动（真机实测本会话 1207 个 AuthInput、
+	// 0 个 30、0 个 36）。改回客户端预测 + InventoryTransaction 路径。
+	b = append(b, 0)                                              // ServerAuthoritativeBlockBreaking
 	b = putI64(b, 1)                                              // Time（对照 dragonfly 为 1）
 	b = putZ32(b, 0)                                              // EnchantmentSeed
 	b = append(b, dataDrivenBlocksBody()...)                      // Blocks: 数据驱动方块（客户端建表必需）
