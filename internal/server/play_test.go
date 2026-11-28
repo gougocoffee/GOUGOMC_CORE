@@ -146,15 +146,15 @@ func TestSetFlyingCreative(t *testing.T) {
 	if !s.flying {
 		t.Fatal("创造模式应允许起飞")
 	}
-	if len(tr.writes) != 3 {
-		t.Fatalf("应回送 62/187/151 三包，实际 %d", len(tr.writes))
+	if len(tr.writes) != 2 {
+		t.Fatalf("应回送 62/187 两包，实际 %d", len(tr.writes))
 	}
-	// 重复请求仍回送确认（客户端双击切换飞行需要服务端确认）。
+	// 状态未变不再发包（避免飞行中每 tick 重发干扰移动）。
 	if err := s.setFlying(true); err != nil {
 		t.Fatal(err)
 	}
-	if len(tr.writes) != 6 {
-		t.Fatalf("每次飞行请求都应回送确认，实际 %d", len(tr.writes))
+	if len(tr.writes) != 2 {
+		t.Fatalf("状态未变不应重复发包，实际 %d", len(tr.writes))
 	}
 	// 停飞回送不带飞行位的能力表。
 	if err := s.setFlying(false); err != nil {

@@ -136,6 +136,10 @@ func (s *Session) playWorld() error {
 			if err := s.handleCommandRequest(body); err != nil {
 				return err
 			}
+		case protocol.PacketItemStackRequest:
+			if err := s.handleItemStackRequest(body); err != nil {
+				return err
+			}
 		case protocol.PacketInventoryTransaction:
 			if err := s.handleInventoryTransaction(body); err != nil {
 				return err
@@ -150,6 +154,8 @@ func (s *Session) playWorld() error {
 			if err := s.handleClientCacheBlobStatus(body); err != nil {
 				return err
 			}
+		default:
+			s.logf("%s 未处理包 id=%d len=%d", s.remote, id, len(body))
 		}
 	}
 }
@@ -162,7 +168,8 @@ func (s *Session) handleText(body []byte) error {
 		return nil
 	}
 	if !strings.HasPrefix(msg, "/") {
-		return nil
+		// 普通聊天：回显给客户端（单人即广播给自己），否则客户端不显示已发送消息。
+		return s.send(protocol.PacketText, protocol.TextSystemBody("<"+s.Identity.DisplayName+"> "+msg))
 	}
 	fields := strings.Fields(msg[1:])
 	if len(fields) == 0 {
@@ -260,18 +267,18 @@ func (s *Session) setFlying(flying bool) error {
 	if s.gameMode == 3 && !flying {
 		return nil
 	}
-	// 即使状态未变也回送确认：客户端双击切换飞行需要服务端确认才会真正落地/起飞。
-	// 对照 dragonfly SendGameMode：SetPlayerGameType + UpdateAbilities 一起发，
-	// 确保客户端重新同步游戏模式与能力（只发能力表客户端可能不落地）。
+	// 仅在状态真正变化时发包（对照 dragonfly StartFlying/StopFlying 的守卫）：
+	// 客户端飞行中会持续上报飞行标志，若每 tick 重发能力表会干扰移动速度。
+	if s.flying == flying {
+		return nil
+	}
 	s.flying = flying
 	s.logf("玩家飞行状态切换为 %v", s.flying)
+	// 对照 dragonfly SendGameMode：SetPlayerGameType + UpdateAbilities。
 	if err := s.send(protocol.PacketSetPlayerGameType, protocol.SetPlayerGameTypeBody(s.gameMode)); err != nil {
 		return err
 	}
-	if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, s.flying)); err != nil {
-		return err
-	}
-	return s.send(protocol.PacketUpdatePlayerGameType, protocol.UpdatePlayerGameTypeBody(s.gameMode, 1, 0))
+	return s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, s.flying))
 }
 
 // inputFlags 解析 PlayerAuthInput 的输入标志稀疏列表（偏移 32 起：

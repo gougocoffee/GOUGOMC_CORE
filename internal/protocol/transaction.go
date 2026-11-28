@@ -6,7 +6,7 @@ import (
 
 // 方块挖放相关包 ID 与 UseItem 动作类型（协议 2225）。
 const (
-	PacketInventoryTransaction = 20
+	PacketInventoryTransaction = 30
 	PacketUpdateBlock          = 21
 
 	UseItemActionClickBlock = 0 // 点击方块（放置）

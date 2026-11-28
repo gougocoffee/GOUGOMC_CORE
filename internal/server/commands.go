@@ -41,12 +41,12 @@ func (s *Session) handleCommand(fields []string) error {
 		return s.setGameMode(mode)
 
 	case "ver", "version":
-		return s.reply(fmt.Sprintf("GOUGOMC_CORE %s（基岩 %s，协议 %d，Go 标准库零依赖）",
+		return s.reply(fmt.Sprintf("本服务器运行 GOUGOMC_CORE %s，实现基岩版 v%s（协议 %d）",
 			Version, protocol.CurrentVersion, protocol.CurrentProtocol))
 
 	case "about":
 		sp := s.world.Spawn()
-		return s.reply(fmt.Sprintf("GOUGOMC_CORE %s · 自研基岩版服务端（AGPL-3.0）\n世界：%s · 出生点 (%d,%d,%d) · 种子 %d",
+		return s.reply(fmt.Sprintf("GOUGOMC_CORE %s · 自研基岩版服务端\n世界：%s · 出生点 (%d,%d,%d) · 种子 %d",
 			Version, s.world.Name(), sp[0], sp[1], sp[2], s.world.Seed()))
 
 	case "seed":

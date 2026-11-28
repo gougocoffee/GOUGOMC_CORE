@@ -5,6 +5,17 @@ import (
 	"gougomc/core/internal/protocol"
 )
 
+// handleItemStackRequest 处理客户端物品堆栈请求（创造背包取物/挖放等，
+// ServerAuthoritativeInventory 启用后的主路径）。解析各请求 ID 并回 OK 接受
+// 客户端预测，使创造背包与挖放生效。
+func (s *Session) handleItemStackRequest(body []byte) error {
+	ids, ok := protocol.ParseItemStackRequestIDs(body)
+	if !ok || len(ids) == 0 {
+		return nil
+	}
+	return s.send(protocol.PacketItemStackResponse, protocol.ItemStackResponseBody(ids))
+}
+
 // handleInventoryTransaction 处理客户端的方块交互（挖/放）。当前为客户端预测 +
 // 服务端校验确认模式：服务端按世界状态校验后落块、回 UpdateBlock 确认或纠正，
 // 并标记脏区块由提供器持久化。
