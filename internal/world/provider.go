@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"gougomc/core/internal/block"
 	"gougomc/core/internal/nbt"
 	"gougomc/core/internal/world/leveldb"
 )
@@ -193,6 +194,109 @@ func (p *Provider) Block(x, y, z int32) uint32 {
 	defer p.mu.Unlock()
 	c := p.chunkLocked(x>>4, z>>4)
 	return c.Block(int(x&15), int(y), int(z&15))
+}
+
+// BiomesPayload 返回区块群系的网络负载（24 个群系存储）。
+func (p *Provider) BiomesPayload(cx, cz int32) []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c := p.chunkLocked(cx, cz)
+	var b []byte
+	for i := 0; i < SubChunkCount; i++ {
+		s := c.Biome[i]
+		if s == nil {
+			s = UniformStorage(plainsBiomeID)
+		}
+		b = append(b, encodeNetworkStorage(s)...)
+	}
+	return b
+}
+
+// SubChunkPayload 返回子区块 i 的网络负载（版本 9 头 + 存储）。
+// 空气子区块返回 [9,0,absY] 与 false。
+func (p *Provider) SubChunkPayload(cx, cz int32, i int) ([]byte, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c := p.chunkLocked(cx, cz)
+	absY := byte(indexToAbsY(i))
+	sc := c.Sub[i]
+	if sc == nil || len(sc.Layers) == 0 {
+		return []byte{9, 0, absY}, false
+	}
+	b := []byte{9, byte(len(sc.Layers)), absY}
+	for _, s := range sc.Layers {
+		b = append(b, encodeNetworkStorage(s)...)
+	}
+	return b, true
+}
+
+// HighestFilled 返回最高非空气子区块的「计数」（索引+1），无则 0，用作 SubChunkLimit。
+func (p *Provider) HighestFilled(cx, cz int32) int32 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c := p.chunkLocked(cx, cz)
+	for i := SubChunkCount - 1; i >= 0; i-- {
+		if c.Sub[i] != nil && len(c.Sub[i].Layers) > 0 {
+			return int32(i + 1)
+		}
+	}
+	return 0
+}
+
+// 高度图类型（对照协议）。
+const (
+	HeightMapHasData = 1
+	HeightMapTooHigh = 2
+	HeightMapTooLow  = 3
+)
+
+// HeightMap 计算子区块 ind 的高度图：按每列全局最高方块相对 ind 的位置，
+// 全在上方→TooHigh、全在下方→TooLow、否则 HasData（值为列最高方块局部Y）。
+func (p *Provider) HeightMap(cx, cz int32, ind int) (byte, [16][16]int8) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	c := p.chunkLocked(cx, cz)
+	air := block.AirRuntimeID()
+	var hm [16][16]int8
+	allHigh, allLow := true, true
+	for z := 0; z < 16; z++ {
+		for x := 0; x < 16; x++ {
+			hCol, localY := -1, 0
+			for i := SubChunkCount - 1; i >= 0; i-- {
+				sc := c.Sub[i]
+				if sc == nil || len(sc.Layers) == 0 {
+					continue
+				}
+				for y := 15; y >= 0; y-- {
+					if sc.Layers[0].At(x, y, z) != air {
+						hCol, localY = i, y
+						break
+					}
+				}
+				if hCol >= 0 {
+					break
+				}
+			}
+			switch {
+			case hCol > ind:
+				hm[z][x] = 16
+				allLow = false
+			case hCol < ind:
+				hm[z][x] = -1
+				allHigh = false
+			default:
+				hm[z][x] = int8(localY)
+				allHigh, allLow = false, false
+			}
+		}
+	}
+	switch {
+	case allHigh:
+		return HeightMapTooHigh, hm
+	case allLow:
+		return HeightMapTooLow, hm
+	}
+	return HeightMapHasData, hm
 }
 
 // SetBlock 设置世界坐标处的方块并标记区块为脏。

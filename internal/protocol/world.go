@@ -175,6 +175,22 @@ func LevelChunkBody(x, z int32, subCount uint32, payload []byte) []byte {
 	return append(b, 0) // ClientBiomeUpdate
 }
 
+// LevelChunkRequestBody 生成现代子区块请求路径的 LevelChunk 负载：SubChunkCount=0、
+// SubChunkLimit=最高填充子区块计数、RawPayload=群系+边界字节，子区块数据随后由
+// SubChunk(174) 响应客户端 SubChunkRequest(175) 下发。不开 blob 缓存。
+func LevelChunkRequestBody(x, z, limit int32, payload []byte) []byte {
+	b := putZ32(nil, x)
+	b = putZ32(b, z)
+	b = putZ32(b, 0)    // Dimension
+	b = putUvar32(b, 0) // SubChunkCount: 0（走请求路径）
+	b = append(b, 1)    // SubChunkLimit 可选：存在
+	b = putZ32(b, limit)
+	b = append(b, 0)         // CacheEnabled: 否
+	b = wire.PutUint32(b, 0) // BlobHashes: 无
+	b = wire.PutBytes(b, payload)
+	return append(b, 0) // ClientBiomeUpdate
+}
+
 // ChunkPublisherBody 生成 NetworkChunkPublisherUpdate 负载。
 func ChunkPublisherBody(pos [3]int32, radius uint32) []byte {
 	b := putBlockPos(nil, pos)

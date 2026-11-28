@@ -19,17 +19,60 @@ const packetText = 9
 // chunksPerTick 限制每个输入包最多补发的区块数，避免一次性灌满可靠通道。
 const chunksPerTick = 8
 
-// sendChunk 下发一个平坦区块（若尚未发送过），并记录坐标。
+// sendChunk 下发一个区块的「群系 + 子区块请求引导」LevelChunk（SubChunkCount=0）。
+// 客户端随后发 SubChunkRequest(175)，由 handleSubChunkRequest 回 SubChunk(174)
+// 携带各子区块数据。这是 1.18.10+ 现代客户端唯一正确处理的区块下发路径。
 func (s *Session) sendChunk(cx, cz int32) error {
 	key := [2]int32{cx, cz}
 	if s.sentChunks[key] {
 		return nil
 	}
-	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(cx, cz, world.SubChunkCount, s.world.NetworkPayload(cx, cz))); err != nil {
+	payload := append(s.world.BiomesPayload(cx, cz), 0) // 群系 + 边界方块计数
+	limit := s.world.HighestFilled(cx, cz)
+	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkRequestBody(cx, cz, limit, payload)); err != nil {
 		return err
 	}
 	s.sentChunks[key] = true
 	return nil
+}
+
+// handleSubChunkRequest 响应客户端的子区块请求：按偏移逐个子区块回 SubChunk(174)，
+// 内联子区块网络数据 + 高度图（不开 blob 缓存）。
+func (s *Session) handleSubChunkRequest(body []byte) error {
+	req, ok := protocol.ParseSubChunkRequest(body)
+	if !ok {
+		return nil
+	}
+	entries := make([]protocol.SubChunkEntry, 0, len(req.Offsets))
+	for _, off := range req.Offsets {
+		cx := req.Center[0] + int32(off[0])
+		cz := req.Center[2] + int32(off[2])
+		ind := int(req.Center[1]) + int(off[1]) - (world.MinY >> 4)
+		if ind < 0 || ind >= world.SubChunkCount {
+			entries = append(entries, protocol.SubChunkEntry{Offset: off, Result: protocol.SubChunkResultIndexOutOfBounds})
+			continue
+		}
+		payload, hasData := s.world.SubChunkPayload(cx, cz, ind)
+		hmType, hm := s.world.HeightMap(cx, cz, ind)
+		e := protocol.SubChunkEntry{
+			Offset:              off,
+			HeightMapType:       hmType,
+			RenderHeightMapType: hmType,
+		}
+		if hmType == protocol.HeightMapHasData {
+			hd := hm
+			e.HeightMapData = &hd
+			e.RenderHeightMapData = &hd
+		}
+		if hasData {
+			e.Result = protocol.SubChunkResultSuccess
+			e.Payload = payload
+		} else {
+			e.Result = protocol.SubChunkResultSuccessAllAir
+		}
+		entries = append(entries, e)
+	}
+	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(req.Dimension, req.Center, false, entries))
 }
 
 // playWorld 是进世界后的持续游戏循环：追踪玩家位置、按视距流式补发区块。
@@ -78,6 +121,12 @@ func (s *Session) playWorld() error {
 			if err := s.handleInventoryTransaction(body); err != nil {
 				return err
 			}
+		case protocol.PacketSubChunkRequest:
+			if err := s.handleSubChunkRequest(body); err != nil {
+				return err
+			}
+		case protocol.PacketClientCacheStatus:
+			// 客户端告知是否启用 blob 缓存；我方选择不启用（内联子区块数据），忽略。
 		}
 	}
 }

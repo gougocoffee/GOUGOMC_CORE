@@ -5,7 +5,7 @@ import "encoding/binary"
 // encodeNetworkStorage 编码网络调色板存储：头字节 bits<<1|1；均匀存储头 0x01 +
 // zigzag varint32 单值（无索引字、无计数）；否则索引字（定宽 LE，XZY 位序）+
 // varint32 计数 + varint32 各调色板值。方块与群系在网络上都用 varint32 调色板。
-// 索引位序与磁盘一致 x<<8|z<<4|y，经与 dragonfly 网络字节逐字节对照确认。
+// 索引位序 x<<8|z<<4|y，与 dragonfly 网络编码一致。
 func encodeNetworkStorage(s *Storage) []byte {
 	bits := paletteBits(len(s.Palette))
 	if bits == 0 {

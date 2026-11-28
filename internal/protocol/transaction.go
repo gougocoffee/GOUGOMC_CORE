@@ -68,6 +68,15 @@ func (r *txReader) uint16() uint16 {
 	return binary.LittleEndian.Uint16(s)
 }
 
+// int32le 读一个定宽小端 int32（SubChunkPos 用）。
+func (r *txReader) int32le() int32 {
+	s := r.take(4)
+	if s == nil {
+		return 0
+	}
+	return int32(binary.LittleEndian.Uint32(s))
+}
+
 func (r *txReader) varint32() int32 {
 	if !r.ok {
 		return 0
