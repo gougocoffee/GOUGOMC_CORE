@@ -142,7 +142,10 @@ func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, ge
 	b = putZ32(b, 0)                                              // EnchantmentSeed
 	b = append(b, dataDrivenBlocksBody()...)                      // Blocks: 数据驱动方块（客户端建表必需）
 	b = wire.PutString(b, "515bdb57-283b-3ef0-baa4-b6951e83398e") // MultiPlayerCorrelationID
-	b = append(b, 1)                                              // ServerAuthoritativeInventory
+	// ServerAuthoritativeInventory 关掉：开了这项客户端每次挪物品都要走
+	// ItemStackRequest(147)→ItemStackResponse，我们还没实现，表现就是背包面板点不动/
+	// 打不开。先让背包走客户端权威，等 ItemStackRequest 补齐再打开。
+	b = append(b, 0) // ServerAuthoritativeInventory
 	b = wire.PutString(b, CurrentVersion)
 	b = append(b, emptyNBT...)         // PropertyData
 	b = putU64(b, 0)                   // ServerBlockStateChecksum: 0 表示不校验
