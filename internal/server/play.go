@@ -28,7 +28,22 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	if s.sentChunks[key] {
 		return nil
 	}
-	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(cx, cz, world.SubChunkCount, s.world.NetworkPayload(cx, cz))); err != nil {
+	// 新协议（1.18+）路径：LevelChunk 的 SubChunkCount=0 并声明子区块上限（最高已填子区块数），
+	// 客户端据此主动发 SubChunkRequest，再由 handleSubChunkRequest 下发方块。
+	// 客户端开了 blob 缓存时走 dragonfly 同款 blob 路径（LevelChunk 仅带群系 blob 哈希），
+	// 这是真机抓包验证过能渲染的组合；未开缓存时群系内联。
+	limit := s.world.HighestFilled(cx, cz)
+	if limit <= 0 {
+		limit = 1
+	}
+	if s.clientCache {
+		biomes := s.world.BiomePayload(cx, cz)
+		h := hashBlob(biomes)
+		s.trackBlob(h, biomes)
+		if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBlobBody(cx, cz, limit, []uint64{h})); err != nil {
+			return err
+		}
+	} else if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBodyWithLimit(cx, cz, 0, limit, append(s.world.BiomePayload(cx, cz), 0))); err != nil {
 		return err
 	}
 	s.sentChunks[key] = true
@@ -43,7 +58,16 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 		s.logf("%s SubChunkRequest 解析失败 len=%d", s.remote, len(body))
 		return nil
 	}
-	s.logf("%s SubChunkRequest 中心=%v 偏移=%d", s.remote, req.Center, len(req.Offsets))
+	minY, maxY := int8(127), int8(-128)
+	for _, off := range req.Offsets {
+		if off[1] < minY {
+			minY = off[1]
+		}
+		if off[1] > maxY {
+			maxY = off[1]
+		}
+	}
+	s.logf("%s SubChunkRequest 中心=%v 偏移=%d dy=[%d..%d] cache=%v", s.remote, req.Center, len(req.Offsets), minY, maxY, s.clientCache)
 	entries := make([]protocol.SubChunkEntry, 0, len(req.Offsets))
 	for _, off := range req.Offsets {
 		cx := req.Center[0] + int32(off[0])
@@ -53,14 +77,15 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 			entries = append(entries, protocol.SubChunkEntry{Offset: off, Result: protocol.SubChunkResultIndexOutOfBounds})
 			continue
 		}
-		entries = append(entries, s.buildSubChunkEntry(cx, cz, ind, off))
+		entries = append(entries, s.buildSubChunkEntry(cx, cz, ind, off, s.clientCache))
 	}
 	s.logf("%s SubChunk 应答 中心=%v 条目=%d", s.remote, req.Center, len(entries))
+	// 缓存模式跟随客户端 ClientCacheStatus：开缓存时带 BlobHash（dragonfly 同款），否则内联。
 	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(req.Dimension, req.Center, s.clientCache, entries))
 }
 
-// buildSubChunkEntry 构建一个子区块响应条目（blob 缓存模式带 BlobHash，否则内联负载）。
-func (s *Session) buildSubChunkEntry(cx, cz int32, ind int, off [3]int8) protocol.SubChunkEntry {
+// buildSubChunkEntry 构建一个子区块响应条目（useCache 为 true 时带 BlobHash，否则内联负载）。
+func (s *Session) buildSubChunkEntry(cx, cz int32, ind int, off [3]int8, useCache bool) protocol.SubChunkEntry {
 	payload, hasData := s.world.SubChunkPayload(cx, cz, ind)
 	hmType, hm := s.world.HeightMap(cx, cz, ind)
 	e := protocol.SubChunkEntry{
@@ -75,10 +100,13 @@ func (s *Session) buildSubChunkEntry(cx, cz int32, ind int, off [3]int8) protoco
 	}
 	if hasData {
 		e.Result = protocol.SubChunkResultSuccess
-		if s.clientCache {
+		if useCache {
 			h := hashBlob(payload)
 			s.trackBlob(h, payload)
 			e.BlobHash = &h
+			// 对照 dragonfly：缓存模式下 RawPayload 仍"置位但为空"（仅承载方块实体 NBT），
+			// 协议层 Optional<ByteSlice> 的 has 标志必须为 1。
+			e.Payload = []byte{}
 		} else {
 			e.Payload = payload
 		}
@@ -88,15 +116,14 @@ func (s *Session) buildSubChunkEntry(cx, cz int32, ind int, off [3]int8) protoco
 	return e
 }
 
-// sendChunkSubChunks 主动下发一个区块的全部 24 个子区块映射。blob 缓存客户端
-// 命中缓存后不再发 SubChunkRequest，需服务端主动给「blob→位置」映射才会渲染。
+// sendChunkSubChunks 主动下发一个区块的全部 24 个子区块映射（保留的兜底路径，当前未被调用）。
 func (s *Session) sendChunkSubChunks(cx, cz int32) error {
 	center := [3]int32{cx, int32(world.MinY >> 4), cz} // 绝对子区块 Y 起点 -4
 	entries := make([]protocol.SubChunkEntry, 0, world.SubChunkCount)
 	for i := 0; i < world.SubChunkCount; i++ {
-		entries = append(entries, s.buildSubChunkEntry(cx, cz, i, [3]int8{0, int8(i), 0}))
+		entries = append(entries, s.buildSubChunkEntry(cx, cz, i, [3]int8{0, int8(i), 0}, false))
 	}
-	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(0, center, s.clientCache, entries))
+	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(0, center, false, entries))
 }
 
 // playWorld 是进世界后的持续游戏循环：追踪玩家位置、按视距流式补发区块。

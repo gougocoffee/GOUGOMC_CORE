@@ -44,5 +44,24 @@ func (c *Chunk) NetworkPayload() []byte {
 		}
 		b = append(b, encodeNetworkStorage(s)...)
 	}
-	return append(b, 0)
+	// 与 dragonfly chunk.EncodeBiomes 一致：仅 24 个群系存储，不含尾部边界方块计数；
+	// 该计数 0 属于 LevelChunk 的 RawPayload（内联模式拼在 raw 末尾，blob 模式单独为 [0]）。
+	return b
+}
+
+// BiomePayload 生成新协议 LevelChunk 的负载：仅 24 个群系存储 + 末尾 1 字节边界方块计数 0。
+// 1.18+ 客户端的方块数据全部经 SubChunk(174) 获取；LevelChunk 若 SubChunkCount=0，
+// 客户端会主动发 SubChunkRequest（对照 dragonfly sendNetworkChunk 的 subChunkRequests 路径）。
+func (c *Chunk) BiomePayload() []byte {
+	b := make([]byte, 0, 512)
+	for i := 0; i < SubChunkCount; i++ {
+		s := c.Biome[i]
+		if s == nil {
+			s = UniformStorage(plainsBiomeID)
+		}
+		b = append(b, encodeNetworkStorage(s)...)
+	}
+	// 与 dragonfly chunk.EncodeBiomes 一致：仅 24 个群系存储，不含尾部边界方块计数；
+	// 该计数 0 属于 LevelChunk 的 RawPayload（内联模式拼在 raw 末尾，blob 模式单独为 [0]）。
+	return b
 }

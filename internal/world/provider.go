@@ -151,6 +151,13 @@ func (p *Provider) NetworkPayload(cx, cz int32) []byte {
 	return p.chunkLocked(cx, cz).NetworkPayload()
 }
 
+// BiomePayload 返回区块的群系负载（新协议 LevelChunk 仅携带群系）。
+func (p *Provider) BiomePayload(cx, cz int32) []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.chunkLocked(cx, cz).BiomePayload()
+}
+
 func (p *Provider) chunkLocked(cx, cz int32) *Chunk {
 	key := [2]int32{cx, cz}
 	if c, ok := p.chunks[key]; ok {
@@ -269,6 +276,8 @@ func (p *Provider) HeightMap(cx, cz int32, ind int) (byte, [16][16]int8) {
 	allHigh, allLow := true, true
 	for z := 0; z < 16; z++ {
 		for x := 0; x < 16; x++ {
+			// 与 dragonfly chunk.HeightMap 语义一致：列高 = 最高非空气方块 y+1（0 表示全空气）。
+			// 子区块高度图写的是“高度”而非方块索引；最高方块位于本子区块顶层时高度 16 归入上一子区块。
 			hCol, localY := -1, 0
 			for i := SubChunkCount - 1; i >= 0; i-- {
 				sc := c.Sub[i]
@@ -277,13 +286,16 @@ func (p *Provider) HeightMap(cx, cz int32, ind int) (byte, [16][16]int8) {
 				}
 				for y := 15; y >= 0; y-- {
 					if sc.Layers[0].At(x, y, z) != air {
-						hCol, localY = i, y
+						hCol, localY = i, y+1
 						break
 					}
 				}
 				if hCol >= 0 {
 					break
 				}
+			}
+			if hCol >= 0 && localY == 16 {
+				hCol, localY = hCol+1, 0
 			}
 			switch {
 			case hCol > ind:

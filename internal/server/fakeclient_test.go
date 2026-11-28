@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -381,4 +382,46 @@ func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	}
 	_, _, f := c.Stats()
 	t.Fatalf("飞行位期望 %v, 实际 %v", want, f)
+}
+
+// TestDumpAllPackets 诊断用：GOUGO_DUMP=/tmp/xxx 时把进世界前后的全部下行包落盘，
+// 以便与 dragonfly+真机抓包逐包对比。
+func TestDumpAllPackets(t *testing.T) {
+	dir := os.Getenv("GOUGO_DUMP")
+	if dir == "" {
+		t.Skip("set GOUGO_DUMP to dump packets")
+	}
+	_ = os.MkdirAll(dir, 0o755)
+	wp, err := world.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, pipe := testclient.NewPipe()
+	go func() {
+		sess, err := server.Login(srv, func(f string, a ...any) { t.Logf(f, a...) })
+		if err != nil {
+			return
+		}
+		sess.SetWorld(wp)
+		_ = sess.Serve()
+	}()
+	c := testclient.New(pipe)
+	c.Dump = dir
+	if err := c.Login(); err != nil {
+		t.Fatal("login:", err)
+	}
+	if err := c.ResourcePacks(true); err != nil {
+		t.Fatal("resourcepacks:", err)
+	}
+	if err := c.EnterWorld(4); err != nil {
+		t.Fatal("enterworld:", err)
+	}
+	c.StartReader()
+	defer c.Stop()
+	sp := wp.Spawn()
+	idleFor(c, [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}, 300*time.Millisecond)
+	if err := c.SubChunkRequest([3]int32{0, 0, 0}, [][3]int8{{0, -4, 0}}); err != nil {
+		t.Fatal("subchunk request:", err)
+	}
+	idleFor(c, [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}, 500*time.Millisecond)
 }

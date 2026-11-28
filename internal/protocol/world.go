@@ -85,44 +85,46 @@ func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, ge
 	b = putF32(b, 0) // Pitch
 	b = putF32(b, 0) // Yaw
 	b = putI64(b, 123456789)
-	b = putI16(b, 0) // SpawnBiomeType
-	b = wire.PutString(b, "plains")
-	b = putZ32(b, 0)         // Dimension: 超世界
-	b = putZ32(b, generator) // Generator: 1=无限 2=平坦
-	b = putZ32(b, 1)         // WorldGameMode: 创造
-	b = append(b, 0)         // Hardcore
-	b = putZ32(b, 0)         // Difficulty: 和平
+	b = putI16(b, 0)          // SpawnBiomeType
+	b = wire.PutString(b, "") // UserDefinedBiomeName：对照 dragonfly 留空，非空会让客户端按自定义群系解析
+	b = putZ32(b, 0)          // Dimension: 超世界
+	b = putZ32(b, generator)  // Generator: 1=无限 2=平坦
+	b = putZ32(b, 1)          // WorldGameMode: 创造
+	b = append(b, 0)          // Hardcore
+	b = putZ32(b, 0)          // Difficulty: 和平
 	b = putBlockPos(b, spawn)
 	b = append(b, 1)         // AchievementsDisabled
 	b = putZ32(b, 0)         // EditorWorldType
 	b = append(b, 0, 0)      // CreatedInEditor, ExportedFromEditor
 	b = append(b, 0)         // EditorLevelMigrationVersion
-	b = putZ32(b, -1)        // DayCycleLockTime: 不锁定
+	b = putZ32(b, 0)         // DayCycleLockTime（对照 dragonfly 为 0）
 	b = wire.PutUint32(b, 0) // EducationEditionOffer
-	b = append(b, 0)         // EducationFeaturesEnabled
+	b = append(b, 1)         // EducationFeaturesEnabled（对照 dragonfly）
 	b = wire.PutString(b, "")
-	b = putF32(b, 0)                         // RainLevel
-	b = putF32(b, 0)                         // LightningLevel
-	b = append(b, 0)                         // ConfirmedPlatformLockedContent
-	b = append(b, 1)                         // MultiPlayerGame
-	b = append(b, 0)                         // LANBroadcastEnabled
-	b = putZ32(b, 0)                         // XBLBroadcastMode
-	b = putZ32(b, 0)                         // PlatformBroadcastMode
-	b = append(b, 1)                         // CommandsEnabled
-	b = append(b, 0)                         // TexturePackRequired
-	b = wire.PutUint32(b, 0)                 // GameRules: 空
+	b = putF32(b, 0)         // RainLevel
+	b = putF32(b, 0)         // LightningLevel
+	b = append(b, 0)         // ConfirmedPlatformLockedContent
+	b = append(b, 1)         // MultiPlayerGame
+	b = append(b, 1)         // LANBroadcastEnabled（对照 dragonfly）
+	b = putZ32(b, 0)         // XBLBroadcastMode
+	b = putZ32(b, 0)         // PlatformBroadcastMode
+	b = append(b, 1)         // CommandsEnabled
+	b = append(b, 0)         // TexturePackRequired
+	b = wire.PutUint32(b, 2) // GameRules: naturalregeneration=false, locatorBar=false（对照 dragonfly）
+	b = append(b, gameRuleBool("naturalregeneration", false)...)
+	b = append(b, gameRuleBool("locatorBar", false)...)
 	b = putI32(b, 0)                         // Experiments: 空（定长 uint32 计数）
 	b = append(b, 0)                         // ExperimentsPreviouslyToggled
 	b = append(b, 0)                         // BonusChestEnabled
 	b = append(b, 0)                         // StartWithMapEnabled
 	b = append(b, 1)                         // PlayerPermissions: 成员
-	b = putI32(b, 4)                         // ServerChunkTickRadius
+	b = putI32(b, 0)                         // ServerChunkTickRadius（对照 dragonfly 为 0）
 	b = append(b, 0, 0, 0, 0, 0, 0, 0, 0, 0) // 九个锁定/模板/Persona 布尔
 	b = append(b, 0)                         // EmoteChatMuted
 	b = wire.PutString(b, CurrentVersion)
 	b = putI32(b, 0) // LimitedWorldWidth
 	b = putI32(b, 0) // LimitedWorldDepth
-	b = append(b, 1) // NewNether
+	b = append(b, 0) // NewNether
 	b = wire.PutString(b, "")
 	b = wire.PutString(b, "") // EducationSharedResourceURI
 	b = append(b, 0)          // ForceExperimentalGameplay: 无
@@ -130,29 +132,30 @@ func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, ge
 	b = append(b, 0)          // DisablePlayerInteractions
 	b = putZ32(b, 0)          // ServerEditorConnectionPolicy
 	b = append(b, 0)          // AllowAnonymousBlockDropsInEditorWorlds
-	b = wire.PutString(b, "gougomc-core")
+	b = wire.PutString(b, "") // LevelID（对照 dragonfly 留空）
 	b = wire.PutString(b, worldName)
 	b = wire.PutString(b, "")                                     // TemplateContentIdentity
 	b = append(b, 0)                                              // Trial
 	b = putZ32(b, 0)                                              // PlayerMovementSettings.RewindHistorySize
-	b = append(b, 0)                                              // ServerAuthoritativeBlockBreaking
-	b = putI64(b, 0)                                              // Time
+	b = append(b, 1)                                              // ServerAuthoritativeBlockBreaking
+	b = putI64(b, 1)                                              // Time（对照 dragonfly 为 1）
 	b = putZ32(b, 0)                                              // EnchantmentSeed
 	b = append(b, dataDrivenBlocksBody()...)                      // Blocks: 数据驱动方块（客户端建表必需）
 	b = wire.PutString(b, "515bdb57-283b-3ef0-baa4-b6951e83398e") // MultiPlayerCorrelationID
 	b = append(b, 1)                                              // ServerAuthoritativeInventory
 	b = wire.PutString(b, CurrentVersion)
-	b = append(b, emptyNBT...)            // PropertyData
-	b = putU64(b, 0)                      // ServerBlockStateChecksum: 0 表示不校验
-	b = append(b, make([]byte, 16)...)    // WorldTemplateID
-	b = append(b, 0)                      // ClientSideGeneration
-	b = append(b, 0)                      // UseBlockNetworkIDHashes
-	b = append(b, 1)                      // ServerAuthoritativeSound
-	b = append(b, 0)                      // ServerJoinInformation: 无
-	b = wire.PutString(b, "gougomc-core") // ServerID
-	b = wire.PutString(b, "")             // ScenarioID
-	b = wire.PutString(b, worldID)        // WorldID：随开服变化以失效客户端旧世界缓存
-	b = wire.PutString(b, "")             // OwnerID
+	b = append(b, emptyNBT...)         // PropertyData
+	b = putU64(b, 0)                   // ServerBlockStateChecksum: 0 表示不校验
+	b = append(b, make([]byte, 16)...) // WorldTemplateID
+	b = append(b, 0)                   // ClientSideGeneration
+	b = append(b, 0)                   // UseBlockNetworkIDHashes
+	b = append(b, 0)                   // ServerAuthoritativeSound
+	b = append(b, 0)                   // ServerJoinInformation: 无
+	b = wire.PutString(b, "")          // ServerID（遥测用，对照 dragonfly 留空）
+	b = wire.PutString(b, "")          // ScenarioID
+	b = wire.PutString(b, "")          // WorldID：对照 dragonfly 留空（仅用于遥测）
+	_ = worldID
+	b = wire.PutString(b, "") // OwnerID
 	return b
 }
 
@@ -163,12 +166,24 @@ func BiomeDefinitionListBody() []byte { return biomeDefinitionData }
 
 // LevelChunkBody 生成 LevelChunk 负载：全量子 chunk、不开 blob 缓存。
 // 区块负载（子区块 + 群系）由 internal/world 提供器生成。
+// LevelChunkBody 生成 LevelChunk 负载。subChunkLimit>=0 时写入可选 SubChunkLimit（varint32），
+// 告知客户端子区块上限；新协议路径 subCount=0 + 仅群系负载，方块由 SubChunk(174) 按请求下发。
 func LevelChunkBody(x, z int32, subCount uint32, payload []byte) []byte {
+	return LevelChunkBodyWithLimit(x, z, subCount, -1, payload)
+}
+
+// LevelChunkBodyWithLimit 同 LevelChunkBody，但可携带 SubChunkLimit。
+func LevelChunkBodyWithLimit(x, z int32, subCount uint32, subChunkLimit int32, payload []byte) []byte {
 	b := putZ32(nil, x)
 	b = putZ32(b, z)
 	b = putZ32(b, 0) // Dimension
 	b = wire.PutUint32(b, subCount)
-	b = append(b, 0)         // SubChunkLimit: 无
+	if subChunkLimit >= 0 {
+		b = append(b, 1)
+		b = putZ32(b, subChunkLimit)
+	} else {
+		b = append(b, 0)
+	}
 	b = append(b, 0)         // CacheEnabled
 	b = wire.PutUint32(b, 0) // BlobHashes
 	b = wire.PutBytes(b, payload)
@@ -657,4 +672,14 @@ func PlayerListBody(uuid [16]byte, uniqueID int64, username, xuid string, buildP
 	b = append(b, 0)  // SubClient
 	b = putBE32(b, 0) // PlayerColour
 	return b
+}
+
+// gameRuleBool 生成一条 bool 型游戏规则：名称 + 可被玩家修改(bool) + 类型 1 + 值(bool)。
+func gameRuleBool(name string, v bool) []byte {
+	b := wire.PutString(nil, name)
+	b = append(b, 0, 1)
+	if v {
+		return append(b, 1)
+	}
+	return append(b, 0)
 }

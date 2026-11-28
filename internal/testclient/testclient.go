@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"os"
 	"sync"
 	"time"
 
@@ -96,7 +97,9 @@ type Client struct {
 	PlayersRemoved int               // 收到的 RemoveActor(14) 数
 	PlayerListAdds int               // 收到的 PlayerList(63) 数
 	Takes          int               // 收到的 TakeItemActor(17) 数
-	Hotbar0        *int16            // 最近一次 InventoryContent 窗口0 的首槽物品 ID
+	Dump           string            // 非空时把收到的每个包按 序号-ID.bin 写入该目录（诊断用）
+	dumpSeq        int
+	Hotbar0        *int16 // 最近一次 InventoryContent 窗口0 的首槽物品 ID
 	stop           chan struct{}
 }
 
@@ -132,6 +135,10 @@ func (c *Client) next() (uint32, []byte, error) {
 	}
 	if sender != 0 || target != 0 {
 		return 0, nil, fmt.Errorf("子客户端编号非零")
+	}
+	if c.Dump != "" {
+		c.dumpSeq++
+		_ = os.WriteFile(fmt.Sprintf("%s/ours-%03d-%d.bin", c.Dump, c.dumpSeq, id), body, 0o644)
 	}
 	return id, body, nil
 }
@@ -542,4 +549,18 @@ func z32(b []byte) (int32, int) {
 		return 0, n
 	}
 	return int32(u>>1) ^ -int32(u&1), n
+}
+
+// SubChunkRequest 发送 SubChunkRequest(175)：请求中心 chunk 及若干子区块偏移。
+func (c *Client) SubChunkRequest(centre [3]int32, offsets [][3]int8) error {
+	body := make([]byte, 0, 16+len(offsets)*3)
+	body = binary.AppendVarint(body, 0)
+	body = appendUvarint(body, uint64(len(offsets)))
+	for _, o := range offsets {
+		body = append(body, byte(o[0]), byte(o[1]), byte(o[2]))
+	}
+	for _, v := range centre {
+		body = binary.LittleEndian.AppendUint32(body, uint32(v))
+	}
+	return c.send(175, body)
 }
