@@ -149,6 +149,8 @@ func (s *Session) enterWorld() error {
 		case protocol.PacketSetLocalPlayerAsInitialised:
 			s.logf("%s 进入世界（本地玩家已初始化）", s.remote)
 			return nil
+		case protocol.PacketClientCacheStatus:
+			s.handleClientCacheStatus(body)
 		default:
 			s.logf("%s 进世界阶段收到包 id=%d，忽略", s.remote, id)
 		}

@@ -19,18 +19,27 @@ const packetText = 9
 // chunksPerTick 限制每个输入包最多补发的区块数，避免一次性灌满可靠通道。
 const chunksPerTick = 8
 
-// sendChunk 下发一个区块的「群系 + 子区块请求引导」LevelChunk（SubChunkCount=0）。
-// 客户端随后发 SubChunkRequest(175)，由 handleSubChunkRequest 回 SubChunk(174)
-// 携带各子区块数据。这是 1.18.10+ 现代客户端唯一正确处理的区块下发路径。
+// sendChunk 下发一个区块的引导 LevelChunk。客户端启用 blob 缓存时走缓存路径
+// （SubChunkCount=0 + 群系 blob 哈希），否则内联群系。子区块数据随后由
+// handleSubChunkRequest 回 SubChunk(174)。这是 1.18.10+ 现代客户端的下发路径。
 func (s *Session) sendChunk(cx, cz int32) error {
 	key := [2]int32{cx, cz}
 	if s.sentChunks[key] {
 		return nil
 	}
-	payload := append(s.world.BiomesPayload(cx, cz), 0) // 群系 + 边界方块计数
 	limit := s.world.HighestFilled(cx, cz)
-	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkRequestBody(cx, cz, limit, payload)); err != nil {
-		return err
+	biomes := s.world.BiomesPayload(cx, cz)
+	if s.clientCache {
+		h := hashBlob(biomes)
+		s.trackBlob(h, biomes)
+		if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBlobBody(cx, cz, limit, []uint64{h})); err != nil {
+			return err
+		}
+	} else {
+		payload := append(biomes, 0) // 群系 + 边界方块计数
+		if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkRequestBody(cx, cz, limit, payload)); err != nil {
+			return err
+		}
 	}
 	s.sentChunks[key] = true
 	return nil
@@ -66,13 +75,19 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 		}
 		if hasData {
 			e.Result = protocol.SubChunkResultSuccess
-			e.Payload = payload
+			if s.clientCache {
+				h := hashBlob(payload)
+				s.trackBlob(h, payload)
+				e.BlobHash = &h
+			} else {
+				e.Payload = payload
+			}
 		} else {
 			e.Result = protocol.SubChunkResultSuccessAllAir
 		}
 		entries = append(entries, e)
 	}
-	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(req.Dimension, req.Center, false, entries))
+	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(req.Dimension, req.Center, s.clientCache, entries))
 }
 
 // playWorld 是进世界后的持续游戏循环：追踪玩家位置、按视距流式补发区块。
@@ -126,7 +141,11 @@ func (s *Session) playWorld() error {
 				return err
 			}
 		case protocol.PacketClientCacheStatus:
-			// 客户端告知是否启用 blob 缓存；我方选择不启用（内联子区块数据），忽略。
+			s.handleClientCacheStatus(body)
+		case protocol.PacketClientCacheBlobStatus:
+			if err := s.handleClientCacheBlobStatus(body); err != nil {
+				return err
+			}
 		}
 	}
 }

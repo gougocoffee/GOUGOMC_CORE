@@ -82,6 +82,11 @@ type Session struct {
 
 	// world 是共享的世界提供器，负责区块加载/生成与方块持久化。
 	world *world.Provider
+
+	// clientCache 记录客户端是否启用 blob 缓存（ClientCacheStatus）。
+	clientCache bool
+	// blobs 是待客户端确认的 blob 缓存（哈希→数据）。
+	blobs map[uint64][]byte
 }
 
 // SetWorld 绑定世界提供器，须在 Serve 之前调用。
