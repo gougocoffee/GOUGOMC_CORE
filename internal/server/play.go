@@ -4,12 +4,16 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"strings"
 
 	"gougomc/core/internal/protocol"
 )
 
 // packetPlayerAuthInput 是客户端每 tick 上报的移动/输入包。
 const packetPlayerAuthInput = 144
+
+// packetText 是聊天/系统消息包（客户端聊天命令由此进入）。
+const packetText = 9
 
 // chunksPerTick 限制每个输入包最多补发的区块数，避免一次性灌满可靠通道。
 const chunksPerTick = 8
@@ -48,8 +52,182 @@ func (s *Session) playWorld() error {
 			if err := s.streamChunks(cx, cz, [3]int32{int32(math.Floor(float64(x))), int32(math.Floor(float64(y))), int32(math.Floor(float64(z)))}); err != nil {
 				return err
 			}
+			// 双击起飞/降落主要由输入标志驱动（对照 dragonfly）。
+			for _, f := range inputFlags(body) {
+				switch f {
+				case protocol.InputFlagStartFlying:
+					if err := s.setFlying(true); err != nil {
+						return err
+					}
+				case protocol.InputFlagStopFlying:
+					if err := s.setFlying(false); err != nil {
+						return err
+					}
+				}
+			}
+		case protocol.PacketRequestAbility:
+			if err := s.handleRequestAbility(body); err != nil {
+				return err
+			}
+		case packetText:
+			if err := s.handleText(body); err != nil {
+				return err
+			}
 		}
 	}
+}
+
+// handleText 处理客户端聊天消息。以 / 开头的视为命令，目前支持 /gamemode（/gm）。
+func (s *Session) handleText(body []byte) error {
+	msg, ok := protocol.ParseChatMessage(body)
+	if !ok || msg == "" {
+		return nil
+	}
+	if !strings.HasPrefix(msg, "/") {
+		return nil
+	}
+	fields := strings.Fields(msg[1:])
+	if len(fields) == 0 {
+		return nil
+	}
+	switch strings.ToLower(fields[0]) {
+	case "gamemode", "gm":
+		if len(fields) < 2 {
+			return s.send(protocol.PacketText, protocol.TextSystemBody("用法：/gamemode <生存|创造|冒险|旁观> 或 0-3"))
+		}
+		mode, ok := parseGameMode(fields[1])
+		if !ok {
+			return s.send(protocol.PacketText, protocol.TextSystemBody("未知模式："+fields[1]+"（可用 生存/创造/冒险/旁观 或 0-3）"))
+		}
+		return s.setGameMode(mode)
+	}
+	return nil
+}
+
+// parseGameMode 把命令参数解析为游戏模式 ID，支持数字与中英文名。
+func parseGameMode(arg string) (int32, bool) {
+	switch strings.ToLower(arg) {
+	case "0", "s", "survival", "生存":
+		return protocol.GameModeSurvival, true
+	case "1", "c", "creative", "创造":
+		return protocol.GameModeCreative, true
+	case "2", "a", "adventure", "冒险":
+		return protocol.GameModeAdventure, true
+	case "3", "sp", "spectator", "旁观":
+		return protocol.GameModeSpectator, true
+	}
+	return 0, false
+}
+
+// gameModeName 返回模式的中文名，用于提示。
+func gameModeName(mode int32) string {
+	switch mode {
+	case protocol.GameModeSurvival:
+		return "生存"
+	case protocol.GameModeCreative:
+		return "创造"
+	case protocol.GameModeAdventure:
+		return "冒险"
+	case protocol.GameModeSpectator:
+		return "旁观"
+	}
+	return "未知"
+}
+
+// setGameMode 切换本地玩家游戏模式：更新状态与飞行，重发 62/187/151 三包，
+// 并回一条系统消息确认（对照 dragonfly SendGameMode + ViewEntityGameMode）。
+func (s *Session) setGameMode(mode int32) error {
+	s.gameMode = mode
+	// 旁观强制飞行；不允许飞行的模式落地。
+	switch mode {
+	case protocol.GameModeSpectator:
+		s.flying = true
+	case protocol.GameModeCreative:
+		// 保留当前飞行状态。
+	default:
+		s.flying = false
+	}
+	if err := s.send(protocol.PacketSetPlayerGameType, protocol.SetPlayerGameTypeBody(mode)); err != nil {
+		return err
+	}
+	if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, mode, s.flying)); err != nil {
+		return err
+	}
+	if err := s.send(protocol.PacketUpdatePlayerGameType, protocol.UpdatePlayerGameTypeBody(mode, 1, 0)); err != nil {
+		return err
+	}
+	s.logf("游戏模式切换为 %s(%d)", gameModeName(mode), mode)
+	return s.send(protocol.PacketText, protocol.TextSystemBody("游戏模式已切换为："+gameModeName(mode)))
+}
+
+// handleRequestAbility 处理客户端的能力请求（如创造模式双击起飞）。
+// 负载为 varint32 能力索引 + AbilityValue（uint8 类型 + bool + float32）。
+// 飞行请求被允许时更新飞行状态并回送 UpdateAbilities，让客户端真正进入/退出飞行。
+func (s *Session) handleRequestAbility(body []byte) error {
+	ability, n := getZ32(body)
+	if n <= 0 || len(body) < n+6 {
+		return nil
+	}
+	valType := body[n]
+	boolVal := body[n+1] != 0
+	if ability != protocol.AbilityFlyingIndex || valType != 1 {
+		return nil
+	}
+	return s.setFlying(boolVal)
+}
+
+// setFlying 更新飞行状态并回送 UpdateAbilities。仅创造/旁观允许飞行；
+// 不允许时回送一份不带飞行位的能力表把客户端拉回地面（对照 dragonfly）。
+func (s *Session) setFlying(flying bool) error {
+	if s.gameMode != 1 && s.gameMode != 3 {
+		if flying {
+			return s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, false))
+		}
+		return nil
+	}
+	// 旁观者始终飞行，不接受降落。
+	if s.gameMode == 3 && !flying {
+		return nil
+	}
+	if s.flying == flying {
+		return nil
+	}
+	s.flying = flying
+	s.logf("玩家飞行状态切换为 %v", s.flying)
+	return s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, s.flying))
+}
+
+// inputFlags 解析 PlayerAuthInput 的输入标志稀疏列表（偏移 32 起：
+// varuint32 计数 + 计数个 zigzag varint32 标志索引），返回置位的标志索引。
+func inputFlags(body []byte) []int32 {
+	if len(body) < 32 {
+		return nil
+	}
+	b := body[32:]
+	count, n := binary.Uvarint(b)
+	if n <= 0 || count > protocol.InputFlagCount {
+		return nil
+	}
+	b = b[n:]
+	ids := make([]int32, 0, count)
+	for i := uint64(0); i < count; i++ {
+		v, n := getZ32(b)
+		if n <= 0 {
+			break
+		}
+		ids = append(ids, v)
+		b = b[n:]
+	}
+	return ids
+}
+
+// getZ32 读取一个 zigzag varint32，返回值与消耗字节数。
+func getZ32(b []byte) (int32, int) {
+	u, n := binary.Uvarint(b)
+	if n <= 0 {
+		return 0, n
+	}
+	return int32(u>>1) ^ -int32(u&1), n
 }
 
 // chunkCoord 把世界坐标换算成区块坐标（向下取整除以 16）。

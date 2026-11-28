@@ -63,6 +63,16 @@ func putUvar64(b []byte, v uint64) []byte {
 	return binary.AppendUvarint(b, v)
 }
 
+func putUvar32(b []byte, v uint32) []byte {
+	return binary.AppendUvarint(b, uint64(v))
+}
+
+// putString 追加一个字符串：varuint32 字节长度 + 原始字节。
+func putString(b []byte, s string) []byte {
+	b = putUvar32(b, uint32(len(s)))
+	return append(b, s...)
+}
+
 func putBlockPos(b []byte, p [3]int32) []byte {
 	b = putZ32(b, p[0])
 	b = putZ32(b, p[1])
@@ -330,9 +340,23 @@ func SetPlayerGameTypeBody(mode int32) []byte { return putZ32(nil, mode) }
 
 // 出生后补包 ID（对照 gophertunnel id.go 核实）。
 const (
-	PacketSetSpawnPosition = 43
-	PacketInventoryContent = 49
-	PacketUpdateAbilities  = 187
+	PacketSetSpawnPosition     = 43
+	PacketInventoryContent     = 49
+	PacketText                 = 9
+	PacketUpdatePlayerGameType = 151
+	PacketRequestAbility       = 184
+	PacketUpdateAbilities      = 187
+)
+
+// RequestAbility 用索引枚举（Flying=9），UpdateAbilities 用位掩码（见 AbilityFlying）。
+const AbilityFlyingIndex = 9
+
+// PlayerAuthInput 的输入标志索引（稀疏列表，仅列出置位的标志）。
+// 双击起飞/降落主要由这两个标志驱动，对照 dragonfly handler_player_auth_input。
+const (
+	InputFlagStartFlying = 42
+	InputFlagStopFlying  = 43
+	InputFlagCount       = 66
 )
 
 // emptyItem 追加一个空气物品实例：int16 网络ID 0、uint16 数量 0、
@@ -367,18 +391,163 @@ func SetSpawnPositionBody(pos [3]int32) []byte {
 	return putBlockPos(b, pos)
 }
 
-// UpdateAbilitiesBody 生成 UpdateAbilities 负载：本地玩家、成员权限、
-// 单个 base 层（全能力位集合，创造模式值：建造/挖掘/交互/攻击/无敌/即建/可飞）。
-func UpdateAbilitiesBody(uniqueID int64) []byte {
+// 游戏模式 ID（对照 gophertunnel set_player_game_type.go）。
+const (
+	GameModeSurvival  int32 = 0
+	GameModeCreative  int32 = 1
+	GameModeAdventure int32 = 2
+	GameModeSpectator int32 = 3
+)
+
+// 能力位掩码（对照 gophertunnel ability.go，1<<iota）。
+const (
+	AbilityBuild            = 1 << 0
+	AbilityMine             = 1 << 1
+	AbilityDoorsAndSwitches = 1 << 2
+	AbilityOpenContainers   = 1 << 3
+	AbilityAttackPlayers    = 1 << 4
+	AbilityAttackMobs       = 1 << 5
+	AbilityInvulnerable     = 1 << 8
+	AbilityFlying           = 1 << 9
+	AbilityMayFly           = 1 << 10
+	AbilityInstantBuild     = 1 << 11
+	AbilityNoClip           = 1 << 17
+)
+
+// 能力层类型。
+const (
+	AbilityLayerTypeBase      = 1
+	AbilityLayerTypeSpectator = 2
+)
+
+// ModeAbilities 按 dragonfly SendAbilities 的算法计算某游戏模式 base 层的能力值。
+// flying 仅在允许飞行的模式下生效。旁观模式 base 层固定为交互位，飞行/无敌/穿墙
+// 由额外的旁观层承载。
+func ModeAbilities(mode int32, flying bool) uint32 {
+	var a uint32
+	allowsFlying := mode == GameModeCreative || mode == GameModeSpectator
+	hasCollision := mode != GameModeSpectator
+	takesDamage := mode == GameModeSurvival || mode == GameModeAdventure
+	creativeInv := mode == GameModeCreative
+	allowsEditing := mode == GameModeSurvival || mode == GameModeCreative
+	allowsInteraction := mode != GameModeSpectator
+
+	if allowsFlying {
+		a |= AbilityMayFly
+		if flying {
+			a |= AbilityFlying
+		}
+	}
+	if !hasCollision {
+		a |= AbilityNoClip
+	}
+	if !takesDamage {
+		a |= AbilityInvulnerable
+	}
+	if creativeInv {
+		a |= AbilityInstantBuild
+	}
+	if allowsEditing {
+		a |= AbilityBuild | AbilityMine
+	}
+	if allowsInteraction {
+		a |= AbilityDoorsAndSwitches | AbilityOpenContainers | AbilityAttackPlayers | AbilityAttackMobs
+	}
+	if mode == GameModeSpectator {
+		a = AbilityBuild | AbilityMine | AbilityDoorsAndSwitches | AbilityOpenContainers | AbilityAttackPlayers | AbilityAttackMobs
+	}
+	return a
+}
+
+// UpdateAbilitiesBody 生成 UpdateAbilities 负载：本地玩家、成员权限、base 层
+// （全能力位集合，值由游戏模式决定）。旁观模式额外前置一个旁观层，承载
+// 无敌/飞行/穿墙（对照 dragonfly spectatorAbilityLayer）。
+func UpdateAbilitiesBody(uniqueID int64, mode int32, flying bool) []byte {
 	b := putI64(nil, uniqueID)
-	b = append(b, 1)    // PermissionLevelMember
-	b = append(b, 0)    // CommandPermissionLevelAny
-	b = putUvar64(b, 1) // 一个能力层
+	b = append(b, 1) // PermissionLevelMember
+	b = append(b, 0) // CommandPermissionLevelAny
+
+	layers := 1
+	if mode == GameModeSpectator {
+		layers = 2
+	}
+	b = putUvar32(b, uint32(layers))
+
+	if mode == GameModeSpectator {
+		b = append(b, 2, 0) // uint16 LE：旁观层
+		specAbilities := uint32(AbilityBuild | AbilityMine | AbilityDoorsAndSwitches | AbilityOpenContainers |
+			AbilityAttackPlayers | AbilityAttackMobs | AbilityInvulnerable | AbilityFlying | AbilityMayFly | AbilityInstantBuild | AbilityNoClip)
+		specValues := uint32(AbilityInvulnerable | AbilityFlying | AbilityNoClip)
+		b = binary.LittleEndian.AppendUint32(b, specAbilities)
+		b = binary.LittleEndian.AppendUint32(b, specValues)
+		b = putF32(b, 0) // 旁观层速度均为 0
+		b = putF32(b, 0)
+		b = putF32(b, 0)
+	}
+
 	b = append(b, 1, 0) // uint16 LE：base 层
 	b = binary.LittleEndian.AppendUint32(b, (1<<20)-1)
-	b = binary.LittleEndian.AppendUint32(b, 0xD3F)
+	b = binary.LittleEndian.AppendUint32(b, ModeAbilities(mode, flying))
 	b = putF32(b, 0.05) // 飞行速度
 	b = putF32(b, 1.0)  // 垂直飞行速度
 	b = putF32(b, 0.1)  // 行走速度
 	return b
+}
+
+// UpdatePlayerGameTypeBody 生成 UpdatePlayerGameType 负载：设置指定玩家的游戏模式。
+// GameType 为 zigzag varint32，PlayerUniqueID 为 zigzag varint64，Tick 为 varuint64。
+func UpdatePlayerGameTypeBody(gameType int32, playerUniqueID int64, tick uint64) []byte {
+	b := putZ32(nil, gameType)
+	b = putZ64(b, playerUniqueID)
+	return putUvar64(b, tick)
+}
+
+// Text 包类型与分类常量。
+const (
+	TextTypeChat            = 1
+	TextTypeSystem          = 6
+	textCategoryMessageOnly = 0
+)
+
+// TextSystemBody 生成一条系统消息（TextTypeSystem）负载，用于服务端向客户端提示。
+func TextSystemBody(message string) []byte {
+	b := []byte{0} // NeedsTranslation = false
+	b = append(b, textCategoryMessageOnly)
+	b = append(b, TextTypeSystem)
+	b = putString(b, message)
+	b = putString(b, "") // XUID
+	b = putString(b, "") // PlatformChatID
+	b = append(b, 0)     // FilteredMessage 可选字符串：不存在
+	return b
+}
+
+// ParseChatMessage 从客户端 Text 负载中提取聊天消息。仅 TextTypeChat 有效，
+// 负载布局：bool + uint8 分类 + uint8 类型 + String 来源名 + String 消息 + …。
+func ParseChatMessage(body []byte) (string, bool) {
+	if len(body) < 3 || body[2] != TextTypeChat {
+		return "", false
+	}
+	b := body[3:]
+	_, b, ok := getString(b) // SourceName
+	if !ok {
+		return "", false
+	}
+	msg, _, ok := getString(b)
+	if !ok {
+		return "", false
+	}
+	return msg, true
+}
+
+// getString 读取一个 varuint32 长度前缀字符串，返回值、剩余字节与是否成功。
+func getString(b []byte) (string, []byte, bool) {
+	n, c := binary.Uvarint(b)
+	if c <= 0 {
+		return "", nil, false
+	}
+	b = b[c:]
+	if uint64(len(b)) < n {
+		return "", nil, false
+	}
+	return string(b[:n]), b[n:], true
 }

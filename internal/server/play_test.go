@@ -109,3 +109,76 @@ func TestStreamChunksPublisherOnMove(t *testing.T) {
 		t.Fatalf("跨区块应发送 1 次发布范围更新，实际 %d", publishers)
 	}
 }
+
+func TestInputFlags(t *testing.T) {
+	body := make([]byte, 32)
+	// 偏移 32 起：计数 2 + zigzag(42)=84 + zigzag(43)=86。
+	body = append(body, 0x02, 0x54, 0x56)
+	got := inputFlags(body)
+	if len(got) != 2 || got[0] != 42 || got[1] != 43 {
+		t.Fatalf("inputFlags = %v, 期望 [42 43]", got)
+	}
+	if inputFlags(make([]byte, 10)) != nil {
+		t.Fatal("过短负载应返回 nil")
+	}
+}
+
+func TestSetFlyingCreative(t *testing.T) {
+	tr := &recTransport{}
+	s := &Session{conn: tr, codec: batch.NewStream(), logf: func(string, ...any) {}, gameMode: 1}
+	if err := s.setFlying(true); err != nil {
+		t.Fatal(err)
+	}
+	if !s.flying {
+		t.Fatal("创造模式应允许起飞")
+	}
+	if len(tr.writes) != 1 {
+		t.Fatalf("应回送一份能力表，实际 %d", len(tr.writes))
+	}
+	// 重复起飞不再发包。
+	if err := s.setFlying(true); err != nil {
+		t.Fatal(err)
+	}
+	if len(tr.writes) != 1 {
+		t.Fatal("状态未变不应重复发包")
+	}
+}
+
+func TestParseGameMode(t *testing.T) {
+	cases := map[string]int32{
+		"0": 0, "survival": 0, "生存": 0,
+		"1": 1, "c": 1, "创造": 1,
+		"2": 2, "adventure": 2, "冒险": 2,
+		"3": 3, "sp": 3, "旁观": 3,
+	}
+	for arg, want := range cases {
+		got, ok := parseGameMode(arg)
+		if !ok || got != want {
+			t.Errorf("parseGameMode(%q)=%d,%v, 期望 %d,true", arg, got, ok, want)
+		}
+	}
+	if _, ok := parseGameMode("xyz"); ok {
+		t.Fatal("未知模式应返回 false")
+	}
+}
+
+func TestSetGameModePackets(t *testing.T) {
+	tr := &recTransport{}
+	s := &Session{conn: tr, codec: batch.NewStream(), logf: func(string, ...any) {}, gameMode: 1}
+	if err := s.setGameMode(protocol.GameModeSpectator); err != nil {
+		t.Fatal(err)
+	}
+	if s.gameMode != protocol.GameModeSpectator || !s.flying {
+		t.Fatal("旁观模式应强制飞行")
+	}
+	ids := tr.packetIDs(t)
+	want := []uint32{protocol.PacketSetPlayerGameType, protocol.PacketUpdateAbilities, protocol.PacketUpdatePlayerGameType, protocol.PacketText}
+	if len(ids) != len(want) {
+		t.Fatalf("发包序列 %v, 期望 %v", ids, want)
+	}
+	for i := range want {
+		if ids[i] != want[i] {
+			t.Fatalf("发包序列 %v, 期望 %v", ids, want)
+		}
+	}
+}

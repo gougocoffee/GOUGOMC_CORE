@@ -73,6 +73,11 @@ type Session struct {
 	sentChunks map[[2]int32]bool
 	// lastCenter 是上次更新发布范围时玩家所在的区块坐标。
 	lastCenter [2]int32
+
+	// gameMode 是本地玩家的游戏模式（0 生存、1 创造、2 冒险、3 旁观）。
+	gameMode int32
+	// flying 记录玩家当前是否处于飞行状态。
+	flying bool
 }
 
 // Login 在 conn 上执行登录流程，成功后返回会话。logf 可以为 nil。

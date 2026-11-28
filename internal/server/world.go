@@ -16,6 +16,8 @@ var worldSpawn = [3]int32{0, 6, 0}
 // enterWorld 走资源包协商之后的进世界流程：生物群系表、StartGame、
 // 视距协商、区块下发，等客户端宣告本地玩家初始化后报出生。
 func (s *Session) enterWorld() error {
+	// 默认创造模式，便于验证飞行与即建。
+	s.gameMode = 1
 	// 注册表前置：物品、实体标识、创造栏、配方、纹饰、已解锁配方、命令表。
 	// 客户端缺实体标识表就无法生成本地玩家（Boat 断开）。
 	registries := []struct {
@@ -87,11 +89,17 @@ func (s *Session) enterWorld() error {
 			if err := s.send(protocol.PacketUpdateAttributes, protocol.UpdateAttributesBody(protocol.PlayerAttributes())); err != nil {
 				return fmt.Errorf("进世界: 发送玩家属性: %w", err)
 			}
-			if err := s.send(protocol.PacketSetPlayerGameType, protocol.SetPlayerGameTypeBody(1)); err != nil {
+			if err := s.send(protocol.PacketSetPlayerGameType, protocol.SetPlayerGameTypeBody(s.gameMode)); err != nil {
 				return fmt.Errorf("进世界: 发送游戏模式: %w", err)
 			}
-			if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1)); err != nil {
+			if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, false)); err != nil {
 				return fmt.Errorf("进世界: 发送能力: %w", err)
+			}
+			if err := s.send(protocol.PacketUpdatePlayerGameType, protocol.UpdatePlayerGameTypeBody(s.gameMode, 1, 0)); err != nil {
+				return fmt.Errorf("进世界: 发送本地玩家游戏模式: %w", err)
+			}
+			if err := s.send(protocol.PacketText, protocol.TextSystemBody("当前为创造模式，双击跳跃可飞行。输入 /gamemode <生存|创造|冒险|旁观> 切换模式。")); err != nil {
+				return fmt.Errorf("进世界: 发送模式提示: %w", err)
 			}
 			if err := s.send(protocol.PacketSetSpawnPosition, protocol.SetSpawnPositionBody(worldSpawn)); err != nil {
 				return fmt.Errorf("进世界: 发送出生点: %w", err)
