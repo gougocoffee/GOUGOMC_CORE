@@ -182,8 +182,13 @@ func (s *Session) handleText(body []byte) error {
 		return nil
 	}
 	if !strings.HasPrefix(msg, "/") {
-		// 普通聊天：回显给客户端（单人即广播给自己），否则客户端不显示已发送消息。
-		return s.send(protocol.PacketText, protocol.TextSystemBody("<"+s.Identity.DisplayName+"> "+msg))
+		// 普通聊天：回显给自己并广播给其他在线会话（多人共享聊天）。
+		line := "<" + s.Identity.DisplayName + "> " + msg
+		if err := s.send(protocol.PacketText, protocol.TextSystemBody(line)); err != nil {
+			return err
+		}
+		worldHub.broadcastExcept(s, protocol.PacketText, protocol.TextSystemBody(line))
+		return nil
 	}
 	fields := strings.Fields(msg[1:])
 	if len(fields) == 0 {

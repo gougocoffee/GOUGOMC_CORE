@@ -89,6 +89,7 @@ type Client struct {
 	SawSpawn  bool              // 收到 PlayStatus=3
 	Moved     bool              // 收到 MovePlayer(19)
 	Time      *int32            // 最近一次 SetTime 值
+	LastText  string            // 最近一次 Text 消息
 	stop      chan struct{}
 }
 
@@ -268,6 +269,12 @@ func (c *Client) StartReader() {
 				if v, n := z32(body); n > 0 {
 					c.Time = &v
 				}
+			case protocol.PacketText:
+				if len(body) > 3 {
+					if msg, _, err := wire.String(body[3:]); err == nil {
+						c.LastText = msg
+					}
+				}
 			}
 			c.mu.Unlock()
 		}
@@ -315,6 +322,24 @@ func (c *Client) Ability(flying bool) error {
 // Command 发送 CommandRequest(77)。
 func (c *Client) Command(line string) error {
 	return c.send(77, wire.PutString(nil, line))
+}
+
+// Chat 发送一条客户端聊天 Text(9)。
+func (c *Client) Chat(msg string) error {
+	b := []byte{0, 0, 1} // NeedsTranslation=false, 分类0, 类型Chat
+	b = wire.PutString(b, "FakeClient")
+	b = wire.PutString(b, msg)
+	b = wire.PutString(b, "")
+	b = wire.PutString(b, "")
+	b = append(b, 0)
+	return c.send(protocol.PacketText, b)
+}
+
+// Text 返回最近收到的 Text 消息。
+func (c *Client) Text() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.LastText
 }
 
 // CmdStats 返回传送/时间快照。

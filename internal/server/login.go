@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"time"
 
 	"gougomc/core/internal/batch"
@@ -87,6 +88,9 @@ type Session struct {
 	clientCache bool
 	// blobs 是待客户端确认的 blob 缓存（哈希→数据）。
 	blobs map[uint64][]byte
+
+	// ioMu 串行化本会话的编解码与写包，允许其他会话安全地广播到本会话。
+	ioMu sync.Mutex
 }
 
 // SetWorld 绑定世界提供器，须在 Serve 之前调用。
@@ -228,6 +232,8 @@ func (s *Session) handleLogin(body []byte) error {
 
 // Serve 在登录完成后走完资源包协商与进世界，然后进入持续游戏循环。
 func (s *Session) Serve() error {
+	worldHub.add(s)
+	defer worldHub.remove(s)
 	if err := s.negotiateResourcePacks(); err != nil {
 		return err
 	}
@@ -255,7 +261,10 @@ func (s *Session) next() (uint32, []byte, error) {
 		if err != nil {
 			return 0, nil, err
 		}
-		if s.pending, err = s.codec.Decode(data); err != nil {
+		s.ioMu.Lock()
+		s.pending, err = s.codec.Decode(data)
+		s.ioMu.Unlock()
+		if err != nil {
 			return 0, nil, fmt.Errorf("解析批次: %w", err)
 		}
 	}
@@ -271,9 +280,11 @@ func (s *Session) next() (uint32, []byte, error) {
 	return id, body, nil
 }
 
-// send 把一个数据包单独装进批次发出去。
+// send 把一个数据包单独装进批次发出去（IO 锁保护，可被其他会话广播调用）。
 func (s *Session) send(id uint32, body []byte) error {
 	p := wire.PutHeader(nil, id, 0, 0)
+	s.ioMu.Lock()
+	defer s.ioMu.Unlock()
 	data, err := s.codec.Encode([][]byte{append(p, body...)})
 	if err != nil {
 		return err

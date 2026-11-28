@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -16,6 +17,12 @@ func runSession(t *testing.T, cache bool, radius uint32) (*testclient.Client, *w
 	if err != nil {
 		t.Fatal(err)
 	}
+	return runSessionWith(t, wp, cache, radius), wp
+}
+
+// runSessionWith 用共享世界起一个会话（多人测试共用一个 Provider）。
+func runSessionWith(t *testing.T, wp *world.Provider, cache bool, radius uint32) *testclient.Client {
+	t.Helper()
 	srv, cli := testclient.NewPipe()
 	go func() {
 		sess, err := server.Login(srv, func(string, ...any) {})
@@ -36,7 +43,7 @@ func runSession(t *testing.T, cache bool, radius uint32) (*testclient.Client, *w
 		t.Fatal("enterworld:", err)
 	}
 	c.StartReader()
-	return c, wp
+	return c
 }
 
 func idleFor(c *testclient.Client, pos [3]float32, d time.Duration) {
@@ -123,6 +130,32 @@ func TestFakeClientCommands(t *testing.T) {
 	}
 	moved, tm := c.CmdStats()
 	t.Fatalf("命令未生效 moved=%v time=%v", moved, tm)
+}
+
+// TestFakeClientMultiplayerChat  两个会话共享世界，A 的聊天应广播到 B。
+func TestFakeClientMultiplayerChat(t *testing.T) {
+	wp, err := world.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := runSessionWith(t, wp, false, 4)
+	b := runSessionWith(t, wp, false, 4)
+	defer a.Stop()
+	defer b.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(a, pos, 200*time.Millisecond)
+	idleFor(b, pos, 200*time.Millisecond)
+
+	_ = a.Chat("hello-mp")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(b.Text(), "hello-mp") {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("B 未收到 A 的聊天广播, B.Text=%q", b.Text())
 }
 
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {

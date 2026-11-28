@@ -37,7 +37,11 @@ func (s *Session) handleInventoryTransaction(body []byte) error {
 		}
 		s.world.SetBlock(pos[0], pos[1], pos[2], air)
 		s.logf("%s 挖掘方块 (%d,%d,%d)", s.remote, pos[0], pos[1], pos[2])
-		return s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air))
+		if err := s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air)); err != nil {
+			return err
+		}
+		worldHub.broadcastExcept(s, protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air))
+		return nil
 
 	case protocol.UseItemActionClickBlock:
 		placePos := protocol.PlacePosition(t.BlockPosition, t.BlockFace)
@@ -49,7 +53,11 @@ func (s *Session) handleInventoryTransaction(body []byte) error {
 		}
 		s.world.SetBlock(placePos[0], placePos[1], placePos[2], rid)
 		s.logf("%s 放置方块 (%d,%d,%d) rid=%d", s.remote, placePos[0], placePos[1], placePos[2], rid)
-		return s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(placePos, rid))
+		if err := s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(placePos, rid)); err != nil {
+			return err
+		}
+		worldHub.broadcastExcept(s, protocol.PacketUpdateBlock, protocol.UpdateBlockBody(placePos, rid))
+		return nil
 	}
 	return nil
 }
