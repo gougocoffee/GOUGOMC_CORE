@@ -12,8 +12,8 @@ import (
 // playStatusPlayerSpawn 是 PlayStatus 的「玩家出生」状态。
 const playStatusPlayerSpawn int32 = 3
 
-// worldSpawn 是平坦世界的出生点：草方块在 y5，玩家站在 y6。
-var worldSpawn = [3]int32{0, 6, 0}
+// worldSpawn 是超平坦世界的出生点：草方块在 y-61，玩家站在 y-60。
+var worldSpawn = [3]int32{0, -60, 0}
 
 // enterWorld 走资源包协商之后的进世界流程：生物群系表、StartGame、
 // 视距协商、区块下发，等客户端宣告本地玩家初始化后报出生。

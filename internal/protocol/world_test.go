@@ -39,14 +39,9 @@ func TestEncodeStoragePaletted(t *testing.T) {
 
 func TestFlatChunkPayloadLayout(t *testing.T) {
 	p := FlatChunkPayload()
-	// 首个子 chunk 为空：版本 9、零层、绝对 Y 索引 -4（0xfc）。
-	if p[0] != 9 || p[1] != 0 || p[2] != 0xfc {
-		t.Fatalf("首子 chunk 头: % x", p[:3])
-	}
-	// 地形子 chunk 在数组索引 4（前 4 个空子 chunk 各 3 字节，偏移 12）：版本 9、一层、绝对 Y 索引 0。
-	off := 4 * 3
-	if p[off] != 9 || p[off+1] != 1 || p[off+2] != 0 {
-		t.Fatalf("地形子 chunk 头: % x", p[off:off+3])
+	// 超平坦：地形在数组索引 0（维度底部），版本 9、一层、绝对 Y 索引 -4（0xfc）。
+	if p[0] != 9 || p[1] != 1 || p[2] != 0xfc {
+		t.Fatalf("首子 chunk（地形）头: % x", p[:3])
 	}
 	if p[len(p)-1] != 0 {
 		t.Fatal("末尾边框方块计数应为 0")

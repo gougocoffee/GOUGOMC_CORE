@@ -230,35 +230,33 @@ func encodeStorage(palette []uint32, at func(x, y, z int) int) []byte {
 	return b
 }
 
-// FlatChunkPayload 生成平坦世界的区块负载：y0 基岩、y1-3 石头、y4 泥土、
-// y5 草方块，其余空气；subCount 个子 chunk（从 y0 起），群系全 plains。
-// 末尾是边框方块计数 0 与空方块实体表。
+// FlatChunkPayload 生成超平坦（superflat）区块负载，对照 dragonfly 默认预设
+// [草, 泥土, 泥土, 基岩]（末元素为最底层），放在维度最底部：绝对 Y-64 基岩、
+// -63/-62 泥土、-61 草，其余空气。即地形在数组索引 0（绝对 Y-64..-49）子 chunk。
 // OverworldSubChunks 是主世界竖直范围的子 chunk 数：[-64,320) 共 384 格 / 16 = 24。
 // 客户端按整个维度高度读取群系存储（与 SubChunkCount 无关），少发会在渲染时越界崩溃。
 const OverworldSubChunks = 24
 
-// FlatChunkPayload 生成主世界平坦区块负载：24 个子 chunk（版本 9，Y 索引为绝对坐标
-// arrayIndex-4），地形放在绝对 Y0..5（数组索引 4），其余为空；随后 24 个群系存储
+// FlatChunkPayload 生成主世界超平坦区块负载：24 个子 chunk（版本 9，Y 索引为绝对坐标
+// arrayIndex-4），地形放在数组索引 0（绝对 Y-64..-61），其余为空；随后 24 个群系存储
 // （全 plains），末尾 1 字节边界方块计数 0。
 func FlatChunkPayload() []byte {
-	palette := []uint32{BlockBedrock, BlockStone, BlockDirt, BlockGrass, BlockAir}
+	palette := []uint32{BlockBedrock, BlockDirt, BlockGrass, BlockAir}
 	b := make([]byte, 0, 4096)
 	for i := 0; i < OverworldSubChunks; i++ {
 		yIndex := byte(i - 4) // 绝对子 chunk 坐标：-64>>4 = -4
-		if i == 4 {
+		if i == 0 {
 			b = append(b, 9, 1, yIndex) // 版本 9、一层存储
 			b = append(b, encodeStorage(palette, func(x, y, z int) int {
 				switch y {
 				case 0:
-					return 0
-				case 1, 2, 3:
-					return 1
-				case 4:
-					return 2
-				case 5:
-					return 3
+					return 0 // 基岩
+				case 1, 2:
+					return 1 // 泥土
+				case 3:
+					return 2 // 草
 				}
-				return 4
+				return 3 // 空气
 			})...)
 		} else {
 			b = append(b, 9, 0, yIndex) // 版本 9、零层（全空气）
