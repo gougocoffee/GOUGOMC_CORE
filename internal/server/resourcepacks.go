@@ -39,8 +39,9 @@ func (s *Session) negotiateResourcePacks() error {
 		}
 		switch id {
 		case packetClientCacheStatus:
-			// 客户端 blob 缓存开关，无需回应。
-			continue
+			// 客户端 blob 缓存开关：必须记录，决定后续区块走 blob 还是内联。
+			// 客户端在此阶段（资源包响应后）就启用缓存，若忽略会导致远端区块不被接受。
+			s.handleClientCacheStatus(body)
 		case packetResourcePackClientResponse:
 			resp, rest, err := wire.Uint32(body)
 			if err != nil {
