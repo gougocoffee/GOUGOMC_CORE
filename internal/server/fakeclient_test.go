@@ -1,0 +1,117 @@
+package server_test
+
+import (
+	"testing"
+	"time"
+
+	"gougomc/core/internal/server"
+	"gougomc/core/internal/testclient"
+	"gougomc/core/internal/world"
+)
+
+// runSession 起一个进程内服务端会话，返回假客户端与世界。
+func runSession(t *testing.T, cache bool, radius uint32) (*testclient.Client, *world.Provider) {
+	t.Helper()
+	wp, err := world.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv, cli := testclient.NewPipe()
+	go func() {
+		sess, err := server.Login(srv, func(string, ...any) {})
+		if err != nil {
+			return
+		}
+		sess.SetWorld(wp)
+		_ = sess.Serve()
+	}()
+	c := testclient.New(cli)
+	if err := c.Login(); err != nil {
+		t.Fatal("login:", err)
+	}
+	if err := c.ResourcePacks(cache); err != nil {
+		t.Fatal("resourcepacks:", err)
+	}
+	if err := c.EnterWorld(radius); err != nil {
+		t.Fatal("enterworld:", err)
+	}
+	c.StartReader()
+	return c, wp
+}
+
+func idleFor(c *testclient.Client, pos [3]float32, d time.Duration) {
+	deadline := time.Now().Add(d)
+	for time.Now().Before(deadline) {
+		_ = c.AuthInput(pos)
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestFakeClientChunksFillRadius  standing still 时区块应铺满视距，而非只有出生点 9 个。
+func TestFakeClientChunksFillRadius(t *testing.T) {
+	c, wp := runSession(t, false, 8)
+	defer c.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(c, pos, 2*time.Second)
+	n, sub, _ := c.Stats()
+	t.Logf("内联模式 收到 LevelChunk=%d SubChunk=%d", n, sub)
+	if n < 40 {
+		t.Fatalf("区块只加载出生点一小撮: %d 个（视距8 应≈200）", n)
+	}
+}
+
+// TestFakeClientChunksBlobCache  真机启用 blob 缓存时区块也应铺满视距。
+func TestFakeClientChunksBlobCache(t *testing.T) {
+	c, wp := runSession(t, true, 8)
+	defer c.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(c, pos, 2*time.Second)
+	n, sub, _ := c.Stats()
+	t.Logf("blob缓存模式 收到 LevelChunk=%d SubChunk=%d", n, sub)
+	if n < 40 {
+		t.Fatalf("blob缓存模式区块只加载出生点一小撮: %d 个", n)
+	}
+}
+
+// TestFakeClientFlightToggle  双击起飞/取消飞行应正确切换能力位，取消后不残留飞行。
+func TestFakeClientFlightToggle(t *testing.T) {
+	c, wp := runSession(t, false, 4)
+	defer c.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(c, pos, 300*time.Millisecond)
+
+	_ = c.AuthInput(pos, 42) // StartFlying
+	waitFlying(t, c, true)
+	_ = c.AuthInput(pos, 43) // StopFlying
+	waitFlying(t, c, false)
+}
+
+// TestFakeClientFlightAbility  真机另一主路径 RequestAbility(184) 起飞/取消。
+func TestFakeClientFlightAbility(t *testing.T) {
+	c, wp := runSession(t, false, 4)
+	defer c.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(c, pos, 300*time.Millisecond)
+	_ = c.Ability(true)
+	waitFlying(t, c, true)
+	_ = c.Ability(false)
+	waitFlying(t, c, false)
+}
+
+func waitFlying(t *testing.T, c *testclient.Client, want bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_, _, f := c.Stats()
+		if f != nil && *f == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_, _, f := c.Stats()
+	t.Fatalf("飞行位期望 %v, 实际 %v", want, f)
+}

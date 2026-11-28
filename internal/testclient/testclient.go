@@ -1,0 +1,381 @@
+// Package testclient 提供一个仅标准库的进程内假客户端，用于在不依赖真机的情况下
+// 对服务端做端到端自测（登录→资源包→进世界→移动/飞行→区块流式）。
+// 思路借鉴 dragonfly / Nukkit-MOT / PocketMine-MP 的协议测试客户端：
+// 用一条内存管道替代网络传输，关闭 Minecraft 层加密（传输自带加密的等价情形），
+// 以离线自签身份登录，逐包驱动服务端状态机并记录服务端下行包做断言。
+package testclient
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha512"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"math"
+	"net"
+	"sync"
+	"time"
+
+	"gougomc/core/internal/batch"
+	"gougomc/core/internal/protocol"
+	"gougomc/core/internal/wire"
+)
+
+// Transport 与 server.Transport 结构一致（内存管道两端实现它）。
+type Transport interface {
+	ReadPacket() ([]byte, error)
+	WritePacket([]byte) error
+	RemoteAddr() net.Addr
+}
+
+// ---- 内存管道 ----
+
+type pipe struct {
+	toSrv chan []byte
+	toCli chan []byte
+	done  chan struct{}
+	once  sync.Once
+}
+
+// NewPipe 返回 (服务端端, 客户端端) 两个 Transport。
+func NewPipe() (Transport, Transport) {
+	p := &pipe{toSrv: make(chan []byte, 256), toCli: make(chan []byte, 4096), done: make(chan struct{})}
+	return &end{p: p, rd: p.toSrv, wr: p.toCli}, &end{p: p, rd: p.toCli, wr: p.toSrv}
+}
+
+type end struct {
+	p  *pipe
+	rd chan []byte
+	wr chan []byte
+}
+
+func (e *end) ReadPacket() ([]byte, error) {
+	select {
+	case b := <-e.rd:
+		return b, nil
+	case <-e.p.done:
+		return nil, fmt.Errorf("pipe closed")
+	}
+}
+func (e *end) WritePacket(b []byte) error {
+	select {
+	case e.wr <- b:
+		return nil
+	case <-e.p.done:
+		return fmt.Errorf("pipe closed")
+	}
+}
+func (e *end) RemoteAddr() net.Addr    { return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 19132} }
+func (e *end) Close() error            { e.p.once.Do(func() { close(e.p.done) }); return nil }
+func (e *end) DisableEncryption() bool { return true }
+func (e *end) BatchHeader() []byte     { return nil }
+
+// ---- 假客户端 ----
+
+// Client 是假客户端。
+type Client struct {
+	tr      Transport
+	codec   *batch.Codec
+	pending [][]byte
+
+	mu        sync.Mutex
+	Chunks    map[[2]int32]bool // 收到的 LevelChunk 坐标
+	SubChunks int               // 收到的 SubChunk 包数
+	Flying    *bool             // 最近一次 UpdateAbilities 的飞行位
+	SawSpawn  bool              // 收到 PlayStatus=3
+	stop      chan struct{}
+}
+
+// New 创建假客户端。
+func New(tr Transport) *Client {
+	return &Client{tr: tr, codec: batch.NewStream(), Chunks: map[[2]int32]bool{}, stop: make(chan struct{})}
+}
+
+func (c *Client) send(id uint32, body []byte) error {
+	p := wire.PutHeader(nil, id, 0, 0)
+	data, err := c.codec.Encode([][]byte{append(p, body...)})
+	if err != nil {
+		return err
+	}
+	return c.tr.WritePacket(data)
+}
+
+func (c *Client) next() (uint32, []byte, error) {
+	for len(c.pending) == 0 {
+		data, err := c.tr.ReadPacket()
+		if err != nil {
+			return 0, nil, err
+		}
+		if c.pending, err = c.codec.Decode(data); err != nil {
+			return 0, nil, err
+		}
+	}
+	p := c.pending[0]
+	c.pending = c.pending[1:]
+	id, sender, target, body, err := wire.Header(p)
+	if err != nil {
+		return 0, nil, err
+	}
+	if sender != 0 || target != 0 {
+		return 0, nil, fmt.Errorf("子客户端编号非零")
+	}
+	return id, body, nil
+}
+
+// Login 走 网络设置→登录。
+func (c *Client) Login() error {
+	if err := c.send(193, be32(protocol.CurrentProtocol)); err != nil {
+		return err
+	}
+	for {
+		id, body, err := c.next()
+		if err != nil {
+			return err
+		}
+		if id == 143 {
+			thr := binary.LittleEndian.Uint16(body[0:2])
+			alg := binary.LittleEndian.Uint16(body[2:4])
+			if err := c.codec.EnableCompression(alg, int(thr)); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	req, err := buildLoginRequest()
+	if err != nil {
+		return err
+	}
+	login := be32(protocol.CurrentProtocol)
+	login = wire.PutBytes(login, req)
+	if err := c.send(1, login); err != nil {
+		return err
+	}
+	for {
+		id, body, err := c.next()
+		if err != nil {
+			return err
+		}
+		if id == 2 {
+			if len(body) >= 4 && binary.BigEndian.Uint32(body) != 0 {
+				return fmt.Errorf("登录失败 status=%d", binary.BigEndian.Uint32(body))
+			}
+			return nil
+		}
+	}
+}
+
+// ResourcePacks 走资源包协商；cache 决定客户端是否启用 blob 缓存。
+func (c *Client) ResourcePacks(cache bool) error {
+	for {
+		id, _, err := c.next()
+		if err != nil {
+			return err
+		}
+		if id == 6 {
+			break
+		}
+	}
+	cs := byte(0)
+	if cache {
+		cs = 1
+	}
+	if err := c.send(129, []byte{cs}); err != nil {
+		return err
+	}
+	if err := c.send(8, append(wire.PutUint32(nil, 2), wire.PutString(nil, "")...)); err != nil {
+		return err
+	}
+	for {
+		id, _, err := c.next()
+		if err != nil {
+			return err
+		}
+		if id == 7 {
+			break
+		}
+	}
+	return c.send(8, append(wire.PutUint32(nil, 3), wire.PutString(nil, "")...))
+}
+
+// EnterWorld 读到 StartGame 后请求视距、等出生状态、宣告本地玩家初始化。
+func (c *Client) EnterWorld(radius uint32) error {
+	for {
+		id, _, err := c.next()
+		if err != nil {
+			return err
+		}
+		if id == protocol.PacketStartGame {
+			break
+		}
+	}
+	if err := c.send(protocol.PacketRequestChunkRadius, wire.PutUint32(nil, radius)); err != nil {
+		return err
+	}
+	for {
+		id, body, err := c.next()
+		if err != nil {
+			return err
+		}
+		if id == 2 && len(body) >= 4 && binary.BigEndian.Uint32(body) == 3 {
+			break
+		}
+	}
+	return c.send(protocol.PacketSetLocalPlayerAsInitialised, nil)
+}
+
+// StartReader 启动后台读包 goroutine，记录区块/飞行/出生状态。
+func (c *Client) StartReader() {
+	go func() {
+		for {
+			select {
+			case <-c.stop:
+				return
+			default:
+			}
+			id, body, err := c.next()
+			if err != nil {
+				return
+			}
+			c.mu.Lock()
+			switch id {
+			case protocol.PacketLevelChunk:
+				if cx, n := z32(body); n > 0 {
+					if cz, n2 := z32(body[n:]); n2 > 0 {
+						c.Chunks[[2]int32{cx, cz}] = true
+					}
+				}
+			case protocol.PacketSubChunk:
+				c.SubChunks++
+			case protocol.PacketUpdateAbilities:
+				if len(body) >= 16 {
+					v := binary.LittleEndian.Uint32(body[len(body)-16 : len(body)-12])
+					f := v&(1<<9) != 0
+					c.Flying = &f
+				}
+			case 2:
+				if len(body) >= 4 && binary.BigEndian.Uint32(body) == 3 {
+					c.SawSpawn = true
+				}
+			}
+			c.mu.Unlock()
+		}
+	}()
+}
+
+// Stop 停止读包。
+func (c *Client) Stop() { close(c.stop) }
+
+// Stats 返回当前统计快照。
+func (c *Client) Stats() (chunks int, sub int, flying *bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.Chunks), c.SubChunks, c.Flying
+}
+
+// AuthInput 发送一帧 PlayerAuthInput（位置 + 稀疏输入标志）。
+func (c *Client) AuthInput(pos [3]float32, flags ...int32) error {
+	b := make([]byte, 0, 48)
+	b = putF32(b, 0) // pitch
+	b = putF32(b, 0) // yaw
+	for _, v := range pos {
+		b = putF32(b, v)
+	}
+	b = append(b, make([]byte, 12)...) // 到偏移 32
+	b = appendUvarint(b, uint64(len(flags)))
+	for _, f := range flags {
+		b = appendUvarint(b, uint64(f<<1)) // 正数 zigzag
+	}
+	return c.send(144, b)
+}
+
+// Ability 发送 RequestAbility 飞行开关。
+func (c *Client) Ability(flying bool) error {
+	b := appendUvarint(nil, uint64(protocol.AbilityFlyingIndex<<1))
+	b = append(b, 1)
+	v := byte(0)
+	if flying {
+		v = 1
+	}
+	b = append(b, v)
+	return c.send(protocol.PacketRequestAbility, b)
+}
+
+// ---- 登录身份（离线自签 ES384） ----
+
+func buildLoginRequest() ([]byte, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	der, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		return nil, err
+	}
+	pub := base64.StdEncoding.EncodeToString(der)
+	now := time.Now().Unix()
+	mp, err := sign(priv, pub, map[string]any{
+		"cpk": pub, "xname": "FakeClient", "leguuid": "97020f84-ceaf-30d4-81e7-f9104c9de18b",
+		"nbf": now - 60, "exp": now + 3600,
+	})
+	if err != nil {
+		return nil, err
+	}
+	cd, err := sign(priv, pub, map[string]any{
+		"ServerAddress": "127.0.0.1:19132", "DeviceOS": 7, "DeviceId": "fake-device",
+		"GameVersion": protocol.CurrentVersion, "LanguageCode": "zh_CN", "SelfSignedId": "97020f84-ceaf-30d4-81e7-f9104c9de18b",
+		"ClientRandomId": 1, "UIProfile": 0, "GuiScale": 0, "MaxViewDistance": 16,
+	})
+	if err != nil {
+		return nil, err
+	}
+	env, _ := json.Marshal(map[string]any{"AuthenticationType": 0, "Token": mp})
+	out := binary.LittleEndian.AppendUint32(nil, uint32(len(env)))
+	out = append(out, env...)
+	out = binary.LittleEndian.AppendUint32(out, uint32(len(cd)))
+	out = append(out, cd...)
+	return out, nil
+}
+
+func sign(priv *ecdsa.PrivateKey, pub string, claims any) (string, error) {
+	h, _ := json.Marshal(map[string]string{"alg": "ES384", "x5u": pub})
+	c, _ := json.Marshal(claims)
+	input := base64.RawURLEncoding.EncodeToString(h) + "." + base64.RawURLEncoding.EncodeToString(c)
+	d := sha512.Sum384([]byte(input))
+	r, s, err := ecdsa.Sign(rand.Reader, priv, d[:])
+	if err != nil {
+		return "", err
+	}
+	sig := make([]byte, 96)
+	r.FillBytes(sig[:48])
+	s.FillBytes(sig[48:])
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+// ---- 小工具 ----
+
+func be32(v int32) []byte {
+	var b [4]byte
+	binary.BigEndian.PutUint32(b[:], uint32(v))
+	return b[:]
+}
+func putF32(b []byte, v float32) []byte {
+	return binary.LittleEndian.AppendUint32(b, math.Float32bits(v))
+}
+func appendUvarint(b []byte, v uint64) []byte {
+	for v >= 0x80 {
+		b = append(b, byte(v)|0x80)
+		v >>= 7
+	}
+	return append(b, byte(v))
+}
+func z32(b []byte) (int32, int) {
+	u, n := binary.Uvarint(b)
+	if n <= 0 {
+		return 0, n
+	}
+	return int32(u>>1) ^ -int32(u&1), n
+}
