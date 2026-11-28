@@ -5,7 +5,7 @@
 
 ## 0. 定位与硬约束
 - Go 标准库**零第三方依赖**自研基岩版服务端，目标 **1.26.60 / 协议 2225**。许可证 **AGPL-3.0**（用户已接受）。
-- 参考库（dragonfly / gophertunnel / BDS / PMMP）**只作仓库外事实核对与验证对端，绝不进项目依赖**。
+- 参考库（**dragonfly / BDS / Nukkit-MOT(nkmot) / PocketMine-MP(pmmp) / Geyser / WaterdogPE**）**只作仓库外事实核对与验证对端，绝不进项目依赖**。dragonfly=Go协议/世界/mcdb；BDS=官方行为/存档基准；Nukkit-MOT=多版本/红石/AI/插件；PMMP=协议/实体/容器/表单；Geyser=Java↔基岩翻译；WaterdogPE=跨服代理。
 - 用户称呼「苟大豆老板」，回复简体中文。提交信息中文「模块： 做了什么」。
 - 仓库：`/Users/gouxiaodou/Desktop/GOUGOMC_CORE`，module 名 `gougomc/core`（tmpdump 等临时程序 import 用 `gougomc/core/internal/...`）。
 

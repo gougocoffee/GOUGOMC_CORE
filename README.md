@@ -12,8 +12,9 @@ GOUGOMC_CORE 是一个用 Go 编写的 Minecraft 基岩版服务端核心，目�
 - **进入世界**：StartGame、注册表（**完整 vanilla 物品/创造栏/配方/纹饰**，固化抓包数据）、群系表、JigsawStructureData、VoxelShapes、超平坦区块（dragonfly 预设：底部基岩+双泥土+草）、出生属性/物品栏/能力/游戏模式/名字牌/世界时间/游戏规则。
 - **游戏模式**：四模式能力值算法（对照 dragonfly）、`UpdatePlayerGameType(151)` 本地模式、飞行双路径（`RequestAbility(184)` + `PlayerAuthInput` 42/43 标志）、`/gamemode`（`/gm`）聊天命令。
 - **流式区块**：解析 `PlayerAuthInput(144)` 位置，按视距圆由近及远限流补发，跨区块更新 `NetworkChunkPublisherUpdate`。
+- **自研 LevelDB（标准库）**：snappy/zlib/raw-deflate 解压、SSTable、MANIFEST/CURRENT、WAL、DB 读写引擎；已对**真实 BDS/vanilla 存档**验证可读（7.8 万键，含子区块与 `~local_player`）。
 
-**尚未实现**：方块挖/放的服务器权威确认、世界存储（BDS/LevelDB 读取）、`PlayerList(63)` 皮肤（与 1.26.60 编码不符，暂移除）、新式令牌签发方在线校验、实体/容器/表单系统。
+**尚未实现**：方块挖/放的服务器权威确认、世界加载/持久化接入自研 LevelDB、`PlayerList(63)` 皮肤（与 1.26.60 编码不符，暂移除）、新式令牌签发方在线校验、实体/容器/表单系统。
 
 验证方法：仓库外 oracle（gophertunnel 编码器）逐包解码校验 + dragonfly 对照服抓包 + 真机行走/飞行实证。
 
@@ -36,7 +37,8 @@ GOUGOMC_CORE 是一个用 Go 编写的 Minecraft 基岩版服务端核心，目�
 - [x] 超平坦地图（dragonfly 预设）
 - [x] 区块发送、调色板编码、流式区块视野管理
 - [x] 出生后世界状态：SetTime / GameRules / SetActorData
-- [ ] **自研 LevelDB（标准库）读/写 BDS 世界存档**
+- [x] **自研 LevelDB（标准库）读/写 BDS 世界存档**（真实存档验证可读）
+- [ ] 世界加载/持久化接入自研 LevelDB（level.dat / 子区块解码 / 挖放写回）
 - [ ] 世界持久化与多世界管理
 - [ ] 正常地形生成器（噪声/洞穴/矿物/结构）
 - [ ] 下界 / 末地维度与传送门
@@ -71,8 +73,22 @@ GOUGOMC_CORE 是一个用 Go 编写的 Minecraft 基岩版服务端核心，目�
 - [ ] 聊天 / 命令完善
 - [ ] 白名单 / 封禁 / allowlist
 - [ ] 插件 / 扩展事件 API
-- [ ] 跨服代理 GOUGOMC_CORDPE（独立项目，另行发布）
+- [ ] 跨服代理 GOUGOMC_CORDPE（独立项目，参考 WaterdogPE）
+- [ ] Java↔基岩跨平台互通（参考 Geyser）
 - [ ] 性能 / 并发 / 多核优化
+
+## 参考核心（仓库外核对，绝不作依赖）
+
+实现与排错时可对照以下成熟核心的**源码/抓包/行为**，但本项目仅用 Go 标准库，不引入任何第三方依赖：
+
+| 项目 | 语言 | 主要参考价值 |
+| --- | --- | --- |
+| [dragonfly](https://github.com/df-mc/dragonfly) | Go | 基岩协议编码、世界/区块/能力/游戏模式、mcdb(BDS LevelDB) 键位与生成器 |
+| [BDS](https://www.minecraft.net/download/server/bedrock) | C++ | 官方行为基准、世界存档格式、注册表与包事实 |
+| [Nukkit-MOT](https://github.com/MemoriesOfTime/Nukkit-MOT) | Java | 多版本接入、红石、生物 AI、插件 API、完整方块/物品 |
+| [PocketMine-MP](https://github.com/pmmp/PocketMine-MP) | PHP | 基岩协议、世界格式、实体/容器/表单、插件生态 |
+| [Geyser](https://github.com/GeyserMC/Geyser) | Java | Java↔基岩协议翻译、跨平台互通 |
+| [WaterdogPE](https://github.com/WaterdogPE/WaterdogPE) | Java | 基岩跨服代理、下游服转发、跨服协议 |
 
 ## 构建
 
@@ -113,6 +129,7 @@ internal/wire/                变长整数、字符串、字节串与包头
 internal/batch/               游戏包成帧：0xfe 批次、压缩、加密与校验
 internal/login/               登录请求解析、JWT（ES384）、加密握手材料
 internal/server/              入服/进世界/流式区块/游戏模式/聊天命令
+internal/world/leveldb/       自研 LevelDB：snappy/zlib/deflate、SSTable、MANIFEST、WAL、DB 读写
 internal/                    其余内部包（world / entity / player 等，按计划逐步建立）
 docs/                        文档
 data/                        运行时数据表（不入库，见 .gitignore）
