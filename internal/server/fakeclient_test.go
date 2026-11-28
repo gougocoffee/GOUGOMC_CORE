@@ -344,6 +344,31 @@ func TestFakeClientGiveClear(t *testing.T) {
 	t.Fatalf("/clear 后首槽未清空, hotbar=%v", c.HotbarFirst())
 }
 
+// TestFakeClientDropItem  客户端 Drop 请求应扣减权威背包并生成掉落物。
+func TestFakeClientDropItem(t *testing.T) {
+	c, _ := runSession(t, false, 4)
+	defer c.Stop()
+	_ = c.Command("/give dirt 5")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if h := c.HotbarFirst(); h != nil && *h == 3 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	_ = c.ItemStackDrop(0, 5)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if c.DropsCount() > 0 {
+			if h := c.HotbarFirst(); h != nil && *h == 0 {
+				return
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("丢弃未生成掉落物或未扣减背包, drops=%d hotbar=%v", c.DropsCount(), c.HotbarFirst())
+}
+
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

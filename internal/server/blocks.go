@@ -9,11 +9,52 @@ import (
 // ServerAuthoritativeInventory 启用后的主路径）。解析各请求 ID 并回 OK 接受
 // 客户端预测，使创造背包与挖放生效。
 func (s *Session) handleItemStackRequest(body []byte) error {
-	ids, ok := protocol.ParseItemStackRequestIDs(body)
+	ids, drops, ok := protocol.ParseItemStackRequest(body)
 	if !ok || len(ids) == 0 {
 		return nil
 	}
+	changed := false
+	for _, d := range drops {
+		if d.Container != 0 || int(d.Slot) >= len(s.inventory) {
+			continue
+		}
+		slot := &s.inventory[d.Slot]
+		if slot.ID == 0 || slot.Count == 0 {
+			continue
+		}
+		n := int(d.Count)
+		if n > int(slot.Count) {
+			n = int(slot.Count)
+		}
+		if n <= 0 {
+			continue
+		}
+		itemID := slot.ID
+		slot.Count -= uint16(n)
+		if slot.Count == 0 {
+			slot.ID = 0
+		}
+		changed = true
+		if d.Spawn {
+			for k := 0; k < n; k++ {
+				s.spawnItemDrop(itemID, s.pos)
+			}
+		}
+	}
+	if changed {
+		s.syncInventory()
+	}
 	return s.send(protocol.PacketItemStackResponse, protocol.ItemStackResponseBody(ids))
+}
+
+// spawnItemDrop 在 pos 生成一个指定物品的掉落物实体并登记到 hub（供丢弃/拾取闭环）。
+func (s *Session) spawnItemDrop(id int16, pos [3]float32) {
+	s.nextEntity++
+	ent := s.nextEntity
+	body := protocol.AddItemActorBody(int64(ent), ent, id, pos, [3]float32{0, 0.1, 0})
+	_ = s.send(protocol.PacketAddItemActor, body)
+	worldHub.broadcastExcept(s, protocol.PacketAddItemActor, body)
+	worldHub.addDrop(ent, pos, id)
 }
 
 // handleInventoryTransaction 处理客户端的方块交互（挖/放）。当前为客户端预测 +

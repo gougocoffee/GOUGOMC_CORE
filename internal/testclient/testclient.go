@@ -348,6 +348,24 @@ func (c *Client) Stats() (chunks int, sub int, flying *bool) {
 	return len(c.Chunks), c.SubChunks, c.Flying
 }
 
+// ItemStackDrop 发送一个 ItemStackRequest(147) Drop 动作：从容器0的 slot 丢出 count 个。
+func (c *Client) ItemStackDrop(slot uint8, count uint8) error {
+	b := appendUvarint(nil, 1)                 // 请求数
+	b = appendUvarint(b, 1<<1)                 // RequestID=1 (zigzag)
+	b = appendUvarint(b, 1)                    // 动作数
+	b = appendUvarint(b, 3)                    // Drop variant=3
+	b = append(b, 3)                           // legacyID
+	b = append(b, count)                       // 数量
+	b = append(b, 0)                           // ContainerID=0
+	b = append(b, 0)                           // 无动态容器ID
+	b = append(b, slot)                        // 槽位
+	b = binary.LittleEndian.AppendUint32(b, 0) // StackNetworkID
+	b = append(b, 0)                           // Randomly
+	b = appendUvarint(b, 0)                    // 过滤串数
+	b = binary.LittleEndian.AppendUint32(b, 0) // FilterCause
+	return c.send(147, b)
+}
+
 // AuthInput 发送一帧 PlayerAuthInput（位置 + 稀疏输入标志）。
 func (c *Client) AuthInput(pos [3]float32, flags ...int32) error {
 	b := make([]byte, 0, 48)
