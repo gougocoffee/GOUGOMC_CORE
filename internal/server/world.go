@@ -1,7 +1,9 @@
 package server
 
 import (
+	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"gougomc/core/internal/protocol"
 	"gougomc/core/internal/wire"
@@ -113,6 +115,27 @@ func (s *Session) enterWorld() error {
 					return fmt.Errorf("进世界: 发送物品栏 %d: %w", inv.window, err)
 				}
 			}
+			// 世界状态：白天、关闭火焰/天气/破坏规则，保持出生体验稳定。
+			if err := s.send(protocol.PacketSetTime, protocol.SetTimeBody(6000)); err != nil {
+				return fmt.Errorf("进世界: 发送时间: %w", err)
+			}
+			if err := s.send(protocol.PacketGameRulesChanged, protocol.GameRulesChangedBody([]protocol.BoolGameRule{
+				{Name: "dodaylightcycle", Value: true},
+				{Name: "doweathercycle", Value: false},
+				{Name: "dofiretick", Value: false},
+				{Name: "mobgriefing", Value: false},
+				{Name: "keepinventory", Value: true},
+			})); err != nil {
+				return fmt.Errorf("进世界: 发送游戏规则: %w", err)
+			}
+			// 玩家列表：自条目（含皮肤），让 Tab 列表与第三人称皮肤一致。
+			if err := s.send(protocol.PacketPlayerList, protocol.PlayerListBody(parseUUID(s.Identity.UUID), 1, s.Identity.DisplayName, s.Identity.XUID, 0)); err != nil {
+				return fmt.Errorf("进世界: 发送玩家列表: %w", err)
+			}
+			// 本地玩家元数据：名字牌。
+			if err := s.send(protocol.PacketSetActorData, protocol.SetActorDataBody(1, s.Identity.DisplayName)); err != nil {
+				return fmt.Errorf("进世界: 发送玩家元数据: %w", err)
+			}
 			for dx := int32(-1); dx <= 1; dx++ {
 				for dz := int32(-1); dz <= 1; dz++ {
 					if err := s.sendChunk(dx, dz); err != nil {
@@ -129,4 +152,14 @@ func (s *Session) enterWorld() error {
 			s.logf("%s 进世界阶段收到包 id=%d，忽略", s.remote, id)
 		}
 	}
+}
+
+// parseUUID 把带连字符的 UUID 字符串解析为 16 字节；失败时返回全零。
+func parseUUID(s string) [16]byte {
+	var out [16]byte
+	raw, err := hex.DecodeString(strings.ReplaceAll(s, "-", ""))
+	if err == nil && len(raw) == 16 {
+		copy(out[:], raw)
+	}
+	return out
 }

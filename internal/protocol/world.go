@@ -343,6 +343,10 @@ const (
 	PacketSetSpawnPosition     = 43
 	PacketInventoryContent     = 49
 	PacketText                 = 9
+	PacketSetTime              = 10
+	PacketGameRulesChanged     = 72
+	PacketSetActorData         = 39
+	PacketPlayerList           = 63
 	PacketUpdatePlayerGameType = 151
 	PacketRequestAbility       = 184
 	PacketUpdateAbilities      = 187
@@ -550,4 +554,121 @@ func getString(b []byte) (string, []byte, bool) {
 		return "", nil, false
 	}
 	return string(b[:n]), b[n:], true
+}
+
+// SetTimeBody 生成 SetTime 负载：varint32 时间（tick）。
+func SetTimeBody(time int32) []byte { return putZ32(nil, time) }
+
+// BoolGameRule 是一条布尔游戏规则的声明。
+type BoolGameRule struct {
+	Name      string
+	CanModify bool
+	Value     bool
+}
+
+// GameRulesChangedBody 生成 GameRulesChanged 负载：varuint32 计数 + 每条
+// String 名 + bool 可修改 + varuint32 类型(1=bool) + bool 值。
+func GameRulesChangedBody(rules []BoolGameRule) []byte {
+	b := putUvar32(nil, uint32(len(rules)))
+	for _, r := range rules {
+		b = putString(b, r.Name)
+		if r.CanModify {
+			b = append(b, 1)
+		} else {
+			b = append(b, 0)
+		}
+		b = putUvar32(b, 1) // bool 类型
+		if r.Value {
+			b = append(b, 1)
+		} else {
+			b = append(b, 0)
+		}
+	}
+	return b
+}
+
+// SetActorDataBody 生成本地玩家的 SetActorData 负载：runtimeID + 元数据
+// （0=flags int64、4=名字 string）+ 空属性 + tick。元数据每项为
+// varuint32 键 + varuint32 类型 + uint8 旧类型 + 值（对照 gophertunnel EntityMetadata）。
+func SetActorDataBody(runtimeID uint64, name string) []byte {
+	b := putUvar64(nil, runtimeID)
+	b = putUvar32(b, 2) // 两个元数据项
+	// 键 0：flags（int64=7）。
+	b = putUvar32(b, 0)
+	b = putUvar32(b, 7)
+	b = append(b, 7)
+	b = putZ64(b, 0)
+	// 键 4：名字（string=4）。
+	b = putUvar32(b, 4)
+	b = putUvar32(b, 4)
+	b = append(b, 4)
+	b = putString(b, name)
+	// 空实体属性：int 列表 0 + float 列表 0。
+	b = putUvar32(b, 0)
+	b = putUvar32(b, 0)
+	return putUvar64(b, 0) // tick
+}
+
+// putByteSlice 追加 varuint32 长度前缀字节串。
+func putByteSlice(b []byte, v []byte) []byte {
+	b = putUvar32(b, uint32(len(v)))
+	return append(b, v...)
+}
+
+// putBE32 追加大端 int32（用于 BEARGB 颜色）。
+func putBE32(b []byte, v int32) []byte {
+	return append(b, byte(v>>24), byte(v>>16), byte(v>>8), byte(v))
+}
+
+// defaultSkin 生成一个 64x64 的空白皮肤（16384 字节），满足 Skin 校验
+// （SkinData=宽*高*4，披风 0x0）。用于 PlayerList 自条目，保证结构合法。
+func defaultSkin(b []byte) []byte {
+	b = putString(b, "Standard_Custom")
+	b = putByteSlice(b, nil) // SkinResourcePatch
+	b = putI32(b, 64)        // SkinImageWidth（uint32 LE）
+	b = putI32(b, 64)        // SkinImageHeight
+	b = putByteSlice(b, make([]byte, 64*64*4))
+	b = putUvar32(b, 0)                 // Animations
+	b = putI32(b, 0)                    // CapeImageWidth
+	b = putI32(b, 0)                    // CapeImageHeight
+	b = putByteSlice(b, nil)            // CapeData
+	b = putByteSlice(b, nil)            // SkinGeometry
+	b = putByteSlice(b, nil)            // GeometryDataEngineVersion
+	b = putByteSlice(b, nil)            // AnimationData
+	b = putString(b, "")                // CapeID
+	b = putString(b, "Standard_Custom") // FullID
+	b = append(b, 0)                    // ArmSize
+	b = putBE32(b, 0)                   // SkinColour
+	b = putUvar32(b, 0)                 // PersonaPieces
+	b = putUvar32(b, 0)                 // PieceTintColours
+	b = append(b, 0)                    // PremiumSkin
+	b = append(b, 0)                    // PersonaSkin
+	b = append(b, 0)                    // PersonaCapeOnClassicSkin
+	b = append(b, 1)                    // PrimaryUser
+	b = append(b, 0)                    // OverrideAppearance
+	b = putString(b, "true")            // Trusted
+	b = putString(b, "")                // ProfileHash
+	return b
+}
+
+// PlayerListBody 生成 PlayerList 负载：单个 add 条目（本地玩家），含空白皮肤。
+// 布局对照 gophertunnel PlayerListEntry：action + UUID + varint64 + 名字/XUID/
+// PlayFabID/PlatformChatID + int32 平台 + Skin + 3 bool + BEARGB。
+func PlayerListBody(uuid [16]byte, uniqueID int64, username, xuid string, buildPlatform int32) []byte {
+	b := putUvar32(nil, 1) // 一个条目
+	b = putUvar32(b, 1)    // variant=1（add）
+	b = append(b, 0)       // legacyAction=0（add）
+	b = append(b, uuid[:]...)
+	b = putZ64(b, uniqueID)
+	b = putString(b, username)
+	b = putString(b, xuid)
+	b = putString(b, "") // PlayFabID
+	b = putString(b, "") // PlatformChatID
+	b = putI32(b, buildPlatform)
+	b = defaultSkin(b)
+	b = append(b, 0)  // Teacher
+	b = append(b, 0)  // Host
+	b = append(b, 0)  // SubClient
+	b = putBE32(b, 0) // PlayerColour
+	return b
 }

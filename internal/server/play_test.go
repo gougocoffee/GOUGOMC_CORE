@@ -182,3 +182,13 @@ func TestSetGameModePackets(t *testing.T) {
 		}
 	}
 }
+
+func TestParseUUID(t *testing.T) {
+	u := parseUUID("97020f84-ceaf-30d4-81e7-f9104c9de18b")
+	if u[0] != 0x97 || u[15] != 0x8b {
+		t.Fatalf("parseUUID 首尾字节错误: %x", u)
+	}
+	if parseUUID("bad") != [16]byte{} {
+		t.Fatal("非法 UUID 应返回全零")
+	}
+}
