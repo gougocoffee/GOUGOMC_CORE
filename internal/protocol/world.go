@@ -154,6 +154,17 @@ func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, ge
 	b = append(b, emptyNBT...)         // PropertyData
 	b = putU64(b, 0)                   // ServerBlockStateChecksum: 0 表示不校验
 	b = append(b, make([]byte, 16)...) // WorldTemplateID
+	// 以下是 2225 协议 StartGame 的尾部字段（对照参考实现），缺了任何一个，客户端都会
+	// 越界把后续包的字节当字段读，整个批包字节流错位——表现为区块/背包/粒子全面异常
+	// 与随机崩溃，绝不能省。
+	b = append(b, 0)          // ClientSideGeneration: 无服务端地形生成
+	b = append(b, 0)          // UseBlockNetworkIDHashes: 用数字 runtime id 而非哈希
+	b = append(b, 0)          // ServerAuthoritativeSound: 非权威音效
+	b = append(b, 0)          // ServerJoinInformation: 不携带
+	b = wire.PutString(b, "") // ServerID
+	b = wire.PutString(b, "") // ScenarioID
+	b = wire.PutString(b, worldID)
+	b = wire.PutString(b, "") // OwnerID
 	b = append(b, 0)                   // ClientSideGeneration
 	b = append(b, 0)                   // UseBlockNetworkIDHashes
 	b = append(b, 0)                   // ServerAuthoritativeSound
