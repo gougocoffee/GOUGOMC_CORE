@@ -226,6 +226,40 @@ func LevelChunkBodyBlob(x, z, limit int32, hashes []uint64, payload []byte) []by
 	return append(b, 0) // ClientBiomeUpdate
 }
 
+// 破坏方块用的两个效果包：LevelEvent(25) 承载破坏粒子，LevelSoundEvent(123) 承载挖掘音效。
+// 对照 dragonfly：session/world.go 里 particle.BlockBreak → LevelEventParticlesDestroyBlock，
+// sound.BlockBreaking → SoundEventHit + ExtraData=方块 runtime id。
+const (
+	PacketLevelEvent      = 25
+	PacketLevelSoundEvent = 123
+
+	// LevelEventParticlesDestroyBlock 是"方块被破坏"粒子事件类型。
+	LevelEventParticlesDestroyBlock int32 = 2001
+)
+
+// LevelEventBody 生成 LevelEvent 负载：事件类型、位置（Vec3 三个 float32）、事件数据。
+func LevelEventBody(eventType int32, pos [3]float32, data int32) []byte {
+	b := putZ32(nil, eventType)
+	b = putF32(b, pos[0])
+	b = putF32(b, pos[1])
+	b = putF32(b, pos[2])
+	return putZ32(b, data)
+}
+
+// LevelSoundEventBody 生成 LevelSoundEvent 负载：音效名、位置、附加数据、实体类型与
+// 那几个布尔/ID 尾部字段（无火焰位置）。
+func LevelSoundEventBody(sound string, pos [3]float32, extraData int32) []byte {
+	b := putString(nil, sound)
+	b = putF32(b, pos[0])
+	b = putF32(b, pos[1])
+	b = putF32(b, pos[2])
+	b = putZ32(b, extraData)
+	b = putString(b, "")
+	b = append(b, 0, 0) // BabyMob、DisableRelativeVolume
+	b = putZ64(b, 0)    // EntityUniqueID
+	return append(b, 0) // FireAtPosition 可选：无
+}
+
 // ChunkPublisherBody 生成 NetworkChunkPublisherUpdate 负载。
 func ChunkPublisherBody(pos [3]int32, radius uint32) []byte {
 	b := putBlockPos(nil, pos)

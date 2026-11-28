@@ -56,8 +56,10 @@ func TestHandleBreakBlock(t *testing.T) {
 		t.Fatalf("挖掘后应为空气，got %d", got)
 	}
 	ids := tr.packetIDs(t)
-	if len(ids) != 1 || ids[0] != protocol.PacketUpdateBlock {
-		t.Fatalf("应回 1 个 UpdateBlock，got %v", ids)
+	// UpdateBlock 确认 + LevelEvent(25) 破坏粒子 + LevelSoundEvent(123) 挖掘音效。
+	if len(ids) != 3 || ids[0] != protocol.PacketUpdateBlock ||
+		ids[1] != protocol.PacketLevelEvent || ids[2] != protocol.PacketLevelSoundEvent {
+		t.Fatalf("应回 UpdateBlock/LevelEvent/LevelSoundEvent，got %v", ids)
 	}
 }
 

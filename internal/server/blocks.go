@@ -81,6 +81,13 @@ func (s *Session) handleInventoryTransaction(body []byte) error {
 		if err := s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air)); err != nil {
 			return err
 		}
+		// 破坏粒子与音效（对照 dragonfly breakBlock）：客户端不会自己补这两个效果，
+		// 服务端不发就表现为"方块消失但没粒子、没声音"。
+		center := [3]float32{float32(pos[0]) + 0.5, float32(pos[1]) + 0.5, float32(pos[2]) + 0.5}
+		_ = s.send(protocol.PacketLevelEvent,
+			protocol.LevelEventBody(protocol.LevelEventParticlesDestroyBlock, center, int32(cur)))
+		_ = s.send(protocol.PacketLevelSoundEvent,
+			protocol.LevelSoundEventBody("hit", center, int32(cur)))
 		worldHub.broadcastExcept(s, protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air))
 		if s.gameMode == protocol.GameModeSurvival || s.gameMode == protocol.GameModeAdventure {
 			s.spawnDrop(pos, cur)
