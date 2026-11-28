@@ -18,18 +18,8 @@ const (
 	PacketSetLocalPlayerAsInitialised = 113
 )
 
-// 平坦世界用到的方块运行时 ID：vanilla 方块状态表（23960 项）里的下标，
-// 协议 2225 客户端内置同一张表，网络调色板直接引用这些下标。
-const (
-	BlockAir     uint32 = 18894
-	BlockStone   uint32 = 3317
-	BlockDirt    uint32 = 14825
-	BlockGrass   uint32 = 16313
-	BlockBedrock uint32 = 19770
-)
-
-// BiomePlains 是 plains 的 vanilla 生物群系 ID。
-const BiomePlains uint32 = 1
+// 方块 runtimeID 与群系 ID 由 internal/block 注册表与 internal/world 提供器管理，
+// 本包只负责数据包帧编码。
 
 func putF32(b []byte, v float32) []byte {
 	return binary.LittleEndian.AppendUint32(b, math.Float32bits(v))
@@ -84,7 +74,7 @@ var emptyNBT = []byte{0x0a, 0x00, 0x00}
 
 // StartGameBody 生成 StartGame 负载：平坦超世界、生存以外的创造模式、
 // 无资源包无实验无自定义方块。字段顺序对照 gophertunnel 协议 2225 的 Marshal。
-func StartGameBody(worldName string, spawn [3]int32, eye [3]float32) []byte {
+func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, generator int32) []byte {
 	b := make([]byte, 0, 256)
 	b = putZ64(b, 1)    // EntityUniqueID
 	b = putUvar64(b, 1) // EntityRuntimeID
@@ -97,11 +87,11 @@ func StartGameBody(worldName string, spawn [3]int32, eye [3]float32) []byte {
 	b = putI64(b, 123456789)
 	b = putI16(b, 0) // SpawnBiomeType
 	b = wire.PutString(b, "plains")
-	b = putZ32(b, 0) // Dimension: 超世界
-	b = putZ32(b, 2) // Generator: 平坦
-	b = putZ32(b, 1) // WorldGameMode: 创造
-	b = append(b, 0) // Hardcore
-	b = putZ32(b, 0) // Difficulty: 和平
+	b = putZ32(b, 0)         // Dimension: 超世界
+	b = putZ32(b, generator) // Generator: 1=无限 2=平坦
+	b = putZ32(b, 1)         // WorldGameMode: 创造
+	b = append(b, 0)         // Hardcore
+	b = putZ32(b, 0)         // Difficulty: 和平
 	b = putBlockPos(b, spawn)
 	b = append(b, 1)         // AchievementsDisabled
 	b = putZ32(b, 0)         // EditorWorldType
@@ -152,123 +142,27 @@ func StartGameBody(worldName string, spawn [3]int32, eye [3]float32) []byte {
 	b = wire.PutString(b, "515bdb57-283b-3ef0-baa4-b6951e83398e") // MultiPlayerCorrelationID
 	b = append(b, 1)                                              // ServerAuthoritativeInventory
 	b = wire.PutString(b, CurrentVersion)
-	b = append(b, emptyNBT...)                        // PropertyData
-	b = putU64(b, 0)                                  // ServerBlockStateChecksum: 0 表示不校验
-	b = append(b, make([]byte, 16)...)                // WorldTemplateID
-	b = append(b, 0)                                  // ClientSideGeneration
-	b = append(b, 0)                                  // UseBlockNetworkIDHashes
-	b = append(b, 1)                                  // ServerAuthoritativeSound
-	b = append(b, 0)                                  // ServerJoinInformation: 无
-	b = wire.PutString(b, "gougomc-core")             // ServerID
-	b = wire.PutString(b, "")                         // ScenarioID
-	b = wire.PutString(b, "gougomc-superflat-0.12.0") // WorldID：变化以失效客户端旧世界缓存
-	b = wire.PutString(b, "")                         // OwnerID
+	b = append(b, emptyNBT...)            // PropertyData
+	b = putU64(b, 0)                      // ServerBlockStateChecksum: 0 表示不校验
+	b = append(b, make([]byte, 16)...)    // WorldTemplateID
+	b = append(b, 0)                      // ClientSideGeneration
+	b = append(b, 0)                      // UseBlockNetworkIDHashes
+	b = append(b, 1)                      // ServerAuthoritativeSound
+	b = append(b, 0)                      // ServerJoinInformation: 无
+	b = wire.PutString(b, "gougomc-core") // ServerID
+	b = wire.PutString(b, "")             // ScenarioID
+	b = wire.PutString(b, worldID)        // WorldID：随开服变化以失效客户端旧世界缓存
+	b = wire.PutString(b, "")             // OwnerID
 	return b
 }
 
-// BiomeDefinitionListBody 只声明 plains 一个群系：区块里的群系调色板引用 ID 1。
-func BiomeDefinitionListBody() []byte {
-	b := wire.PutUint32(nil, 1)
-	b = putI16(b, 0) // NameIndex: StringList[0]
-	b = putI16(b, int16(BiomePlains))
-	b = putF32(b, 0.8)      // Temperature
-	b = putF32(b, 0.4)      // Downfall
-	b = putF32(b, 0)        // FoliageSnow
-	b = putF32(b, 0.125)    // Depth
-	b = putF32(b, 0.05)     // Scale
-	b = putI32(b, 0x3f76e4) // MapWaterColour
-	b = append(b, 1)        // Rain
-	b = append(b, 0)        // Tags: 无
-	b = append(b, 0)        // ChunkGeneration: 无
-	b = wire.PutUint32(b, 1)
-	b = wire.PutString(b, "plains")
-	return b
-}
-
-// paletteBits 返回调色板占用的位数，规则与 vanilla 一致：1,2,3,4,5,6,8,16。
-func paletteBits(n int) int {
-	for _, s := range []int{1, 2, 3, 4, 5, 6, 8, 16} {
-		if n <= 1<<s {
-			return s
-		}
-	}
-	return 16
-}
-
-// encodeStorage 编码一个 4096 格的调色板存储（network 版）：
-// 头字节 = 位数<<1|1；单_entry 调色板用 0 位均匀存储（头字节 0x01，无索引字）。
-// 索引按 x|z<<4|y<<8 顺序、每字 32/位数 个（不整除时末尾补一个空字）。
-func encodeStorage(palette []uint32, at func(x, y, z int) int) []byte {
-	bits := paletteBits(len(palette))
-	if len(palette) == 1 {
-		b := []byte{0x01}
-		return putZ32(b, int32(palette[0]))
-	}
-	perWord := 32 / bits
-	words := 4096 / perWord
-	if 32%bits != 0 {
-		words++
-	}
-	b := make([]byte, 0, 1+words*4+16)
-	b = append(b, byte(bits<<1|1))
-	for w := 0; w < words; w++ {
-		var word uint32
-		for k := 0; k < perWord; k++ {
-			i := w*perWord + k
-			if i >= 4096 {
-				break
-			}
-			x, z, y := i&15, (i>>4)&15, i>>8
-			word |= uint32(at(x, y, z)) << (k * bits)
-		}
-		b = binary.LittleEndian.AppendUint32(b, word)
-	}
-	b = putZ32(b, int32(len(palette)))
-	for _, v := range palette {
-		b = putZ32(b, int32(v))
-	}
-	return b
-}
-
-// FlatChunkPayload 生成超平坦（superflat）区块负载，对照 dragonfly 默认预设
-// [草, 泥土, 泥土, 基岩]（末元素为最底层），放在维度最底部：绝对 Y-64 基岩、
-// -63/-62 泥土、-61 草，其余空气。即地形在数组索引 0（绝对 Y-64..-49）子 chunk。
-// OverworldSubChunks 是主世界竖直范围的子 chunk 数：[-64,320) 共 384 格 / 16 = 24。
-// 客户端按整个维度高度读取群系存储（与 SubChunkCount 无关），少发会在渲染时越界崩溃。
-const OverworldSubChunks = 24
-
-// FlatChunkPayload 生成主世界超平坦区块负载：24 个子 chunk（版本 9，Y 索引为绝对坐标
-// arrayIndex-4），地形放在数组索引 0（绝对 Y-64..-61），其余为空；随后 24 个群系存储
-// （全 plains），末尾 1 字节边界方块计数 0。
-func FlatChunkPayload() []byte {
-	palette := []uint32{BlockBedrock, BlockDirt, BlockGrass, BlockAir}
-	b := make([]byte, 0, 4096)
-	for i := 0; i < OverworldSubChunks; i++ {
-		yIndex := byte(i - 4) // 绝对子 chunk 坐标：-64>>4 = -4
-		if i == 0 {
-			b = append(b, 9, 1, yIndex) // 版本 9、一层存储
-			b = append(b, encodeStorage(palette, func(x, y, z int) int {
-				switch y {
-				case 0:
-					return 0 // 基岩
-				case 1, 2:
-					return 1 // 泥土
-				case 3:
-					return 2 // 草
-				}
-				return 3 // 空气
-			})...)
-		} else {
-			b = append(b, 9, 0, yIndex) // 版本 9、零层（全空气）
-		}
-	}
-	for i := 0; i < OverworldSubChunks; i++ {
-		b = append(b, encodeStorage([]uint32{BiomePlains}, nil)...)
-	}
-	return append(b, 0)
-}
+// BiomeDefinitionListBody 返回完整 vanilla 群系定义表（固化自参考实现抓包）。
+//
+//	vanilla 群系 BiomeID=-1，客户端按名字匹配内置 ID；网络群系调色板直接用 vanilla ID。
+func BiomeDefinitionListBody() []byte { return biomeDefinitionData }
 
 // LevelChunkBody 生成 LevelChunk 负载：全量子 chunk、不开 blob 缓存。
+// 区块负载（子区块 + 群系）由 internal/world 提供器生成。
 func LevelChunkBody(x, z int32, subCount uint32, payload []byte) []byte {
 	b := putZ32(nil, x)
 	b = putZ32(b, z)

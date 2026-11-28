@@ -8,7 +8,19 @@ import (
 	"gougomc/core/internal/batch"
 	"gougomc/core/internal/protocol"
 	"gougomc/core/internal/wire"
+	"gougomc/core/internal/world"
 )
+
+// testWorld 打开一个临时超平坦世界供测试绑定。
+func testWorld(t *testing.T) *world.Provider {
+	t.Helper()
+	p, err := world.Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("打开测试世界: %v", err)
+	}
+	t.Cleanup(func() { p.Close() })
+	return p
+}
 
 func TestChunkCoord(t *testing.T) {
 	cases := []struct {
@@ -57,6 +69,7 @@ func TestStreamChunksBudgetAndCircle(t *testing.T) {
 	s := &Session{
 		conn: rec, codec: batch.NewStream(), logf: func(string, ...any) {},
 		sentChunks: map[[2]int32]bool{}, viewRadius: 2, lastCenter: [2]int32{0, 0},
+		world: testWorld(t),
 	}
 	if err := s.streamChunks(0, 0, [3]int32{0, 6, 0}); err != nil {
 		t.Fatal(err)
@@ -92,6 +105,7 @@ func TestStreamChunksPublisherOnMove(t *testing.T) {
 	s := &Session{
 		conn: rec, codec: batch.NewStream(), logf: func(string, ...any) {},
 		sentChunks: map[[2]int32]bool{}, viewRadius: 2, lastCenter: [2]int32{0, 0},
+		world: testWorld(t),
 	}
 	if err := s.streamChunks(1, 0, [3]int32{16, 6, 0}); err != nil {
 		t.Fatal(err)

@@ -17,3 +17,6 @@ var craftingData []byte
 
 //go:embed data/trim_data.bin
 var trimData []byte
+
+//go:embed data/biome_definitions.bin
+var biomeDefinitionData []byte

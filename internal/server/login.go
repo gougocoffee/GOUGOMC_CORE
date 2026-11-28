@@ -13,6 +13,7 @@ import (
 	"gougomc/core/internal/login"
 	"gougomc/core/internal/protocol"
 	"gougomc/core/internal/wire"
+	"gougomc/core/internal/world"
 )
 
 // 登录阶段用到的数据包 ID（1.26.60）。
@@ -78,7 +79,13 @@ type Session struct {
 	gameMode int32
 	// flying 记录玩家当前是否处于飞行状态。
 	flying bool
+
+	// world 是共享的世界提供器，负责区块加载/生成与方块持久化。
+	world *world.Provider
 }
+
+// SetWorld 绑定世界提供器，须在 Serve 之前调用。
+func (s *Session) SetWorld(p *world.Provider) { s.world = p }
 
 // Login 在 conn 上执行登录流程，成功后返回会话。logf 可以为 nil。
 func Login(conn Transport, logf func(string, ...any)) (*Session, error) {

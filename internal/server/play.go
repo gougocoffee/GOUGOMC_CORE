@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"gougomc/core/internal/protocol"
+	"gougomc/core/internal/world"
 )
 
 // packetPlayerAuthInput 是客户端每 tick 上报的移动/输入包。
@@ -24,7 +25,7 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	if s.sentChunks[key] {
 		return nil
 	}
-	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(cx, cz, protocol.OverworldSubChunks, protocol.FlatChunkPayload())); err != nil {
+	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(cx, cz, world.SubChunkCount, s.world.NetworkPayload(cx, cz))); err != nil {
 		return err
 	}
 	s.sentChunks[key] = true
@@ -71,6 +72,10 @@ func (s *Session) playWorld() error {
 			}
 		case packetText:
 			if err := s.handleText(body); err != nil {
+				return err
+			}
+		case protocol.PacketInventoryTransaction:
+			if err := s.handleInventoryTransaction(body); err != nil {
 				return err
 			}
 		}

@@ -12,9 +12,6 @@ import (
 // playStatusPlayerSpawn 是 PlayStatus 的「玩家出生」状态。
 const playStatusPlayerSpawn int32 = 3
 
-// worldSpawn 是超平坦世界的出生点：草方块在 y-61，玩家站在 y-60。
-var worldSpawn = [3]int32{0, -60, 0}
-
 // enterWorld 走资源包协商之后的进世界流程：生物群系表、StartGame、
 // 视距协商、区块下发，等客户端宣告本地玩家初始化后报出生。
 func (s *Session) enterWorld() error {
@@ -51,8 +48,13 @@ func (s *Session) enterWorld() error {
 	if err := s.send(protocol.PacketVoxelShapes, protocol.VoxelShapesBody()); err != nil {
 		return fmt.Errorf("进世界: 发送体素形状: %w", err)
 	}
-	eye := [3]float32{float32(worldSpawn[0]) + 0.5, float32(worldSpawn[1]), float32(worldSpawn[2]) + 0.5}
-	if err := s.send(protocol.PacketStartGame, protocol.StartGameBody("GougoMC", worldSpawn, eye)); err != nil {
+	spawn := s.world.Spawn()
+	generator := int32(1) // 无限世界（加载已有存档）
+	if s.world.IsNew() {
+		generator = 2 // 平坦（新建世界）
+	}
+	eye := [3]float32{float32(spawn[0]) + 0.5, float32(spawn[1]), float32(spawn[2]) + 0.5}
+	if err := s.send(protocol.PacketStartGame, protocol.StartGameBody(s.world.Name(), s.world.WorldID(), spawn, eye, generator)); err != nil {
 		return fmt.Errorf("进世界: 发送 StartGame: %w", err)
 	}
 	for {
@@ -80,7 +82,7 @@ func (s *Session) enterWorld() error {
 			}
 			s.viewRadius = radius
 			s.sentChunks = map[[2]int32]bool{}
-			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(worldSpawn, radius<<4)); err != nil {
+			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(spawn, radius<<4)); err != nil {
 				return fmt.Errorf("进世界: 发送区块发布范围: %w", err)
 			}
 			// 出生状态必须在区块之前发出：客户端收到它才肯完成本地玩家初始化，
@@ -103,7 +105,7 @@ func (s *Session) enterWorld() error {
 			if err := s.send(protocol.PacketText, protocol.TextSystemBody("当前为创造模式，双击跳跃可飞行。输入 /gamemode <生存|创造|冒险|旁观> 切换模式。")); err != nil {
 				return fmt.Errorf("进世界: 发送模式提示: %w", err)
 			}
-			if err := s.send(protocol.PacketSetSpawnPosition, protocol.SetSpawnPositionBody(worldSpawn)); err != nil {
+			if err := s.send(protocol.PacketSetSpawnPosition, protocol.SetSpawnPositionBody(spawn)); err != nil {
 				return fmt.Errorf("进世界: 发送出生点: %w", err)
 			}
 			// 物品栏四个窗口都要同步，客户端出生后立即渲染快捷栏，缺了会崩。
@@ -134,14 +136,15 @@ func (s *Session) enterWorld() error {
 			if err := s.send(protocol.PacketSetActorData, protocol.SetActorDataBody(1, s.Identity.DisplayName)); err != nil {
 				return fmt.Errorf("进世界: 发送玩家元数据: %w", err)
 			}
+			scx, scz := spawn[0]>>4, spawn[2]>>4
 			for dx := int32(-1); dx <= 1; dx++ {
 				for dz := int32(-1); dz <= 1; dz++ {
-					if err := s.sendChunk(dx, dz); err != nil {
-						return fmt.Errorf("进世界: 发送区块 %d,%d: %w", dx, dz, err)
+					if err := s.sendChunk(scx+dx, scz+dz); err != nil {
+						return fmt.Errorf("进世界: 发送区块 %d,%d: %w", scx+dx, scz+dz, err)
 					}
 				}
 			}
-			s.lastCenter = [2]int32{0, 0}
+			s.lastCenter = [2]int32{scx, scz}
 			s.logf("%s 已下发出生点周围 9 个区块，视距 %d", s.remote, radius)
 		case protocol.PacketSetLocalPlayerAsInitialised:
 			s.logf("%s 进入世界（本地玩家已初始化）", s.remote)

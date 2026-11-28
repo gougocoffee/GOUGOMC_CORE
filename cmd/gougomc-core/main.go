@@ -18,10 +18,11 @@ import (
 	"gougomc/core/internal/protocol"
 	"gougomc/core/internal/server"
 	"gougomc/core/internal/transport/raknet"
+	"gougomc/core/internal/world"
 )
 
 // Version 是当前服务端版本。
-const Version = "0.13.0"
+const Version = "0.14.0"
 
 // online 是当前完成登录的玩家数，显示在服务器列表里。
 var online atomic.Int32
@@ -37,10 +38,17 @@ func main() {
 		debug     = flag.Bool("debug", false, "记录每个来自未知地址的数据报与 NetherNet 协商细节，用于排查连接问题")
 		identity  = flag.String("identity", "data/nethernet", "NetherNet 身份文件路径前缀（证书与签名密钥，不存在时生成）")
 		anonymous = flag.Bool("allow-anonymous", false, "允许不带身份的 NetherNet 连接")
+		worldDir  = flag.String("world", "data/world", "世界文件夹路径（含 db/ 与 level.dat，不存在时新建超平坦世界）")
 	)
 	flag.Parse()
 	log.Printf("GOUGOMC_CORE %s (bedrock %s, protocol %d, %s %s/%s)",
 		Version, protocol.CurrentVersion, protocol.CurrentProtocol, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+
+	wp, err := world.Open(*worldDir)
+	if err != nil {
+		log.Fatalf("打开世界 %s 失败: %v", *worldDir, err)
+	}
+	log.Printf("世界已就绪 名称=%q 出生点=%v 新建=%v", wp.Name(), wp.Spawn(), wp.IsNew())
 
 	listener, err := raknet.Listen(*addr)
 	if err != nil {
@@ -80,8 +88,22 @@ func main() {
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 		<-sig
+		if err := wp.Close(); err != nil {
+			log.Printf("关闭世界失败: %v", err)
+		}
 		listener.Close()
 		nether.Close()
+	}()
+
+	// 定时刷写脏区块，限制崩溃时的编辑丢失。
+	go func() {
+		t := time.NewTicker(30 * time.Second)
+		defer t.Stop()
+		for range t.C {
+			if err := wp.Save(); err != nil {
+				log.Printf("定时保存世界失败: %v", err)
+			}
+		}
 	}()
 
 	// NetherNet 信令：与 UDP 共用端口号，客户端先探测这里的 HTTP，再决定走哪条通道。
@@ -115,7 +137,7 @@ func main() {
 		}
 		online.Add(1)
 		refresh()
-		go handle(conn, func() {
+		go handle(conn, wp, func() {
 			online.Add(-1)
 			refresh()
 		})
@@ -123,7 +145,7 @@ func main() {
 }
 
 // handle 在一条连接上完成登录与进入世界，然后持续读取客户端的数据包。
-func handle(conn *raknet.Conn, onClosed func()) {
+func handle(conn *raknet.Conn, wp *world.Provider, onClosed func()) {
 	remote := conn.RemoteAddr()
 	log.Printf("连接建立 %s guid=%d mtu=%d", remote, conn.ID(), conn.MTU())
 	defer func() {
@@ -136,6 +158,7 @@ func handle(conn *raknet.Conn, onClosed func()) {
 		log.Printf("登录失败 %s: %v", remote, err)
 		return
 	}
+	s.SetWorld(wp)
 	id := s.Identity
 	auth := "离线"
 	switch {
@@ -148,5 +171,8 @@ func handle(conn *raknet.Conn, onClosed func()) {
 		remote, id.DisplayName, id.XUID, id.UUID, auth, s.Client.DeviceOS, s.Client.GameVersion, s.Client.ServerAddress)
 	if err := s.Serve(); err != nil {
 		log.Printf("会话结束 %s: %v", remote, err)
+	}
+	if err := wp.Save(); err != nil {
+		log.Printf("会话结束保存世界失败: %v", err)
 	}
 }
