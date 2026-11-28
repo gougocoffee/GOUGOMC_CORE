@@ -89,6 +89,10 @@ type Session struct {
 
 	// nextEntity 是掉落物等实体的 runtimeID 分配器。
 	nextEntity uint64
+	// worldPlayerID 是本玩家在世界中的实体 runtimeID（hub 分配，用于互相可见）。
+	worldPlayerID uint64
+	// pos 是玩家当前位置（PlayerAuthInput 更新），用于 AddPlayer/传送。
+	pos [3]float32
 
 	// world 是共享的世界提供器，负责区块加载/生成与方块持久化。
 	world *world.Provider
@@ -100,6 +104,8 @@ type Session struct {
 
 	// ioMu 串行化本会话的编解码与写包，允许其他会话安全地广播到本会话。
 	ioMu sync.Mutex
+	// stateMu 保护跨会话读取的可变状态（pos/gameMode）。
+	stateMu sync.Mutex
 }
 
 // SetWorld 绑定世界提供器，须在 Serve 之前调用。

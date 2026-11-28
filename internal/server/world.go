@@ -16,7 +16,7 @@ const playStatusPlayerSpawn int32 = 3
 // 视距协商、区块下发，等客户端宣告本地玩家初始化后报出生。
 func (s *Session) enterWorld() error {
 	// 默认创造模式，便于验证飞行与即建。
-	s.gameMode = 1
+	s.storeGameMode(1)
 	s.health = 20
 	s.nextEntity = 100
 	// 注册表前置：物品、实体标识、创造栏、配方、纹饰、已解锁配方、命令表。

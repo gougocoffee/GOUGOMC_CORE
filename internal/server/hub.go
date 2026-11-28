@@ -5,16 +5,32 @@ import "sync"
 // hub 维护当前在线会话，用于跨会话广播（共享世界编辑/聊天）。
 // 每个会话的 send 自带 IO 锁，故广播可安全地并发写入其他会话。
 type hub struct {
-	mu sync.Mutex
-	m  map[*Session]bool
+	mu     sync.Mutex
+	m      map[*Session]bool
+	nextID uint64
 }
 
-var worldHub = &hub{m: map[*Session]bool{}}
+var worldHub = &hub{m: map[*Session]bool{}, nextID: 1}
 
 func (h *hub) add(s *Session) {
 	h.mu.Lock()
+	s.worldPlayerID = h.nextID
+	h.nextID++
 	h.m[s] = true
 	h.mu.Unlock()
+}
+
+// others 返回除 src 外的会话快照（用于玩家互相可见）。
+func (h *hub) others(src *Session) []*Session {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]*Session, 0, len(h.m))
+	for s := range h.m {
+		if s != src {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func (h *hub) remove(s *Session) {

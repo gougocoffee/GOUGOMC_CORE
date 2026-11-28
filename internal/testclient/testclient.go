@@ -82,17 +82,20 @@ type Client struct {
 	codec   *batch.Codec
 	pending [][]byte
 
-	mu        sync.Mutex
-	Chunks    map[[2]int32]bool // 收到的 LevelChunk 坐标
-	SubChunks int               // 收到的 SubChunk 包数
-	Flying    *bool             // 最近一次 UpdateAbilities 的飞行位
-	SawSpawn  bool              // 收到 PlayStatus=3
-	Moved     bool              // 收到 MovePlayer(19)
-	Time      *int32            // 最近一次 SetTime 值
-	LastText  string            // 最近一次 Text 消息
-	Health    *float32          // 最近一次血量属性值
-	Drops     int               // 收到的 AddItemActor 数
-	stop      chan struct{}
+	mu             sync.Mutex
+	Chunks         map[[2]int32]bool // 收到的 LevelChunk 坐标
+	SubChunks      int               // 收到的 SubChunk 包数
+	Flying         *bool             // 最近一次 UpdateAbilities 的飞行位
+	SawSpawn       bool              // 收到 PlayStatus=3
+	Moved          bool              // 收到 MovePlayer(19)
+	Time           *int32            // 最近一次 SetTime 值
+	LastText       string            // 最近一次 Text 消息
+	Health         *float32          // 最近一次血量属性值
+	Drops          int               // 收到的 AddItemActor 数
+	PlayersAdded   int               // 收到的 AddPlayer(12) 数
+	PlayersRemoved int               // 收到的 RemoveActor(14) 数
+	PlayerListAdds int               // 收到的 PlayerList(63) 数
+	stop           chan struct{}
 }
 
 // New 创建假客户端。
@@ -284,10 +287,23 @@ func (c *Client) StartReader() {
 				}
 			case protocol.PacketAddItemActor:
 				c.Drops++
+			case protocol.PacketAddPlayer:
+				c.PlayersAdded++
+			case protocol.PacketRemoveActor:
+				c.PlayersRemoved++
+			case protocol.PacketPlayerList:
+				c.PlayerListAdds++
 			}
 			c.mu.Unlock()
 		}
 	}()
+}
+
+// PresenceStats 返回玩家可见性计数（AddPlayer/RemoveActor/PlayerList）。
+func (c *Client) PresenceStats() (added, removed, list int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.PlayersAdded, c.PlayersRemoved, c.PlayerListAdds
 }
 
 // Stop 停止读包。

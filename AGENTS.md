@@ -77,3 +77,10 @@ pkill、tcpdump、后台化重建链、Go锁重入、等客户端回退UDP RakNe
 - 子区块键：x int32LE+z int32LE+dim byte(主世界省略)+'/'(0x2f)+绝对Y(int8)；版本','(0x2c)=42；**完成键'6'(0x36)=uint32LE 2**；**3D群系'+'(0x2b)=512高度图+24群系存储**；'~local_player'。（旧记忆误把'+'当finalisation，已纠正。）
 - 已接入(#21完成)：internal/world 提供器读 level.dat(版本10头+小端NBT)取出生点/世界名、解码子区块1/8/9与群系、缺失生成超平坦、挖放写回版本9；-world 旗标默认 data/world。真实世界「忆江南」(出生8,97,8)全管线 oracle 47点0失败。副本 /tmp/gougo-realworld。
 - 下一步：#20 背包/容器权威、方块掉落物、正常地形生成器（噪声/洞穴/矿物/结构）、多世界管理、光照/天气。
+
+## 9. 玩家可见性（#15/#26，对照 dragonfly/gophertunnel）
+- **PlayerList(63) add 条目**精确布局（oracle v1.63 全量通过 16535/16535）：varuint32条目数 + [varuint32 variant(1=add)+uint8 legacy(0)+UUID16+varint64 uniqueID+str名字+str XUID+str PlayFabID+str PlatformChatID+int32LE BuildPlatform+Skin+bool Teacher/Host/SubClient+BEARGB PlayerColour]。remove=variant0+legacy0+UUID。
+- **Skin** 宽度/高度为 **小端 uint32**（非大端）；SkinData 必须 W*H*4；Trusted="true"；几何用 `geometry.humanoid.custom` 资源补丁。编码在 internal/protocol/player.go putSkin。
+- **AddPlayer(12)** 顺序：UUID+str名字+varuint64 runtimeID+str PlatformChatID+pos3f+pitch/yaw/headYaw+ItemInstance手持+varint32 GameType+EntityMetadata(varuint32计数,可0)+EntityProperties(**两个**varuint32:int/float)+AbilityData(varint64 uniqueID+uint8 perm+uint8 cmdperm+varuint32层数)+EntityLinks(varuint32)+bool PassengerOfBlock+str DeviceID+int32 BuildPlatform。**前提：UUID 须先在 PlayerList**。AddPlayer 尾部与 2225 真机兼容性待复核（#25/#26）。
+- 接线：hub.add 分配 worldPlayerID；playWorld 开头 announcePresence 双向交换 PlayerList+AddPlayer，defer broadcastDeparture 发 RemoveActor(14)+PlayerList remove。跨会话读 pos/gameMode 用 stateMu 快照（snapshot/setPos/storeGameMode）防 race。
+- 回归：TestFakeClientPlayerVisibility（B 进世界后 A 收到 PlayerList+AddPlayer）。testclient 新增 PlayersAdded/PlayersRemoved/PlayerListAdds 计数与 PresenceStats()。

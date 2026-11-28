@@ -101,6 +101,8 @@ func (s *Session) sendChunkSubChunks(cx, cz int32) error {
 
 // playWorld 是进世界后的持续游戏循环：追踪玩家位置、按视距流式补发区块。
 func (s *Session) playWorld() error {
+	s.announcePresence()
+	defer s.broadcastDeparture()
 	for {
 		id, body, err := s.next()
 		if err != nil {
@@ -122,6 +124,7 @@ func (s *Session) playWorld() error {
 			x := math.Float32frombits(binary.LittleEndian.Uint32(body[8:12]))
 			y := math.Float32frombits(binary.LittleEndian.Uint32(body[12:16]))
 			z := math.Float32frombits(binary.LittleEndian.Uint32(body[16:20]))
+			s.setPos([3]float32{x, y, z})
 			cx, cz := chunkCoord(x), chunkCoord(z)
 			if err := s.streamChunks(cx, cz, [3]int32{int32(math.Floor(float64(x))), int32(math.Floor(float64(y))), int32(math.Floor(float64(z)))}); err != nil {
 				return err
@@ -234,7 +237,7 @@ func gameModeName(mode int32) string {
 // setGameMode 切换本地玩家游戏模式：更新状态与飞行，重发 62/187/151 三包，
 // 并回一条系统消息确认（对照 dragonfly SendGameMode + ViewEntityGameMode）。
 func (s *Session) setGameMode(mode int32) error {
-	s.gameMode = mode
+	s.storeGameMode(mode)
 	// 旁观强制飞行；不允许飞行的模式落地。
 	switch mode {
 	case protocol.GameModeSpectator:

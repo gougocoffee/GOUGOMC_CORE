@@ -158,6 +158,34 @@ func TestFakeClientMultiplayerChat(t *testing.T) {
 	t.Fatalf("B 未收到 A 的聊天广播, B.Text=%q", b.Text())
 }
 
+// TestFakeClientPlayerVisibility  B 进世界后，A 应收到 PlayerList+AddPlayer（互相可见前置）。
+func TestFakeClientPlayerVisibility(t *testing.T) {
+	wp, err := world.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := runSessionWith(t, wp, false, 4)
+	defer a.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(a, pos, 200*time.Millisecond)
+
+	b := runSessionWith(t, wp, false, 4)
+	defer b.Stop()
+	idleFor(b, pos, 200*time.Millisecond)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		added, _, list := a.PresenceStats()
+		if added >= 1 && list >= 1 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	added, removed, list := a.PresenceStats()
+	t.Fatalf("A 未看见 B added=%d removed=%d list=%d", added, removed, list)
+}
+
 // TestFakeClientFallDamage  生存模式摔落 5 格应扣 2 血（20→18）。
 func TestFakeClientFallDamage(t *testing.T) {
 	c, wp := runSession(t, false, 4)
