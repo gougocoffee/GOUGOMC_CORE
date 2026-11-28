@@ -1,6 +1,9 @@
 package leveldb
 
 import (
+	"bytes"
+	"compress/flate"
+	"compress/zlib"
 	"encoding/binary"
 	"fmt"
 	"io"
@@ -128,6 +131,17 @@ func readBlock(r io.ReaderAt, h blockHandle) ([]byte, error) {
 		return content, nil
 	case 1:
 		return snappyDecode(content)
+	case 2: // zlib
+		zr, err := zlib.NewReader(bytes.NewReader(content))
+		if err != nil {
+			return nil, err
+		}
+		defer zr.Close()
+		return io.ReadAll(zr)
+	case 4: // Mojang raw deflate
+		fr := flate.NewReader(bytes.NewReader(content))
+		defer fr.Close()
+		return io.ReadAll(fr)
 	default:
 		return nil, fmt.Errorf("leveldb: 不支持的压缩类型 %d", typ)
 	}
