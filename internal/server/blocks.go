@@ -70,29 +70,7 @@ func (s *Session) handleInventoryTransaction(body []byte) error {
 
 	switch t.ActionType {
 	case protocol.UseItemActionBreakBlock:
-		pos := t.BlockPosition
-		cur := s.world.Block(pos[0], pos[1], pos[2])
-		if !canEdit || cur == air {
-			// 不允许挖掘或本就空气：回送当前方块纠正客户端预测。
-			return s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, cur))
-		}
-		s.world.SetBlock(pos[0], pos[1], pos[2], air)
-		s.logf("%s 挖掘方块 (%d,%d,%d)", s.remote, pos[0], pos[1], pos[2])
-		if err := s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air)); err != nil {
-			return err
-		}
-		// 破坏粒子与音效（对照 dragonfly breakBlock）：客户端不会自己补这两个效果，
-		// 服务端不发就表现为"方块消失但没粒子、没声音"。
-		center := [3]float32{float32(pos[0]) + 0.5, float32(pos[1]) + 0.5, float32(pos[2]) + 0.5}
-		_ = s.send(protocol.PacketLevelEvent,
-			protocol.LevelEventBody(protocol.LevelEventParticlesDestroyBlock, center, int32(cur)))
-		_ = s.send(protocol.PacketLevelSoundEvent,
-			protocol.LevelSoundEventBody("hit", center, int32(cur)))
-		worldHub.broadcastExcept(s, protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air))
-		if s.gameMode == protocol.GameModeSurvival || s.gameMode == protocol.GameModeAdventure {
-			s.spawnDrop(pos, cur)
-		}
-		return nil
+		return s.breakBlockAt(t.BlockPosition)
 
 	case protocol.UseItemActionClickBlock:
 		placePos := protocol.PlacePosition(t.BlockPosition, t.BlockFace)
@@ -109,6 +87,51 @@ func (s *Session) handleInventoryTransaction(body []byte) error {
 		}
 		worldHub.broadcastExcept(s, protocol.PacketUpdateBlock, protocol.UpdateBlockBody(placePos, rid))
 		return nil
+	}
+	return nil
+}
+
+// breakBlockAt 是服务端权威的挖方块：校验世界状态 → 落成空气 → 回 UpdateBlock →
+// 补破坏粒子/音效 → 广播 → 生存模式生成掉落。PlayerAction(36) 与
+// InventoryTransaction(30) 两条入口共用。
+func (s *Session) breakBlockAt(pos [3]int32) error {
+	air := block.AirRuntimeID()
+	canEdit := s.gameMode == protocol.GameModeSurvival || s.gameMode == protocol.GameModeCreative
+	cur := s.world.Block(pos[0], pos[1], pos[2])
+	if !canEdit || cur == air {
+		// 不允许挖掘或本就空气：回送当前方块纠正客户端预测。
+		return s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, cur))
+	}
+	s.world.SetBlock(pos[0], pos[1], pos[2], air)
+	s.logf("%s 挖掘方块 (%d,%d,%d) rid=%d", s.remote, pos[0], pos[1], pos[2], cur)
+	if err := s.send(protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air)); err != nil {
+		return err
+	}
+	// 破坏粒子与音效（对照 dragonfly breakBlock）：客户端不会自己补这两个效果，
+	// 服务端不发就表现为"方块消失但没粒子、没声音"。
+	center := [3]float32{float32(pos[0]) + 0.5, float32(pos[1]) + 0.5, float32(pos[2]) + 0.5}
+	_ = s.send(protocol.PacketLevelEvent,
+		protocol.LevelEventBody(protocol.LevelEventParticlesDestroyBlock, center, int32(cur)))
+	_ = s.send(protocol.PacketLevelSoundEvent,
+		protocol.LevelSoundEventBody("hit", center, int32(cur)))
+	worldHub.broadcastExcept(s, protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air))
+	if s.gameMode == protocol.GameModeSurvival || s.gameMode == protocol.GameModeAdventure {
+		s.spawnDrop(pos, cur)
+	}
+	return nil
+}
+
+// handlePlayerAction 处理 PlayerAction(36)。真机实测：客户端挖方块主要走这条
+// （PlayerActionStartBreak/StopBreak），而不是 InventoryTransaction(30)。
+func (s *Session) handlePlayerAction(body []byte) error {
+	a, ok := protocol.ParsePlayerAction(body)
+	if !ok {
+		return nil
+	}
+	switch a.ActionType {
+	case protocol.PlayerActionStartBreak, protocol.PlayerActionStopBreak,
+		protocol.PlayerActionPredictDestroyBlock, protocol.PlayerActionCreativePlayerDestroy:
+		return s.breakBlockAt(a.BlockPosition)
 	}
 	return nil
 }

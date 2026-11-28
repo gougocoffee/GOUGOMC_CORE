@@ -260,6 +260,10 @@ func (s *Session) playWorld() error {
 			if err := s.handleInventoryTransaction(body); err != nil {
 				return err
 			}
+		case protocol.PacketPlayerAction:
+			if err := s.handlePlayerAction(body); err != nil {
+				return err
+			}
 		case protocol.PacketSubChunkRequest:
 			if err := s.handleSubChunkRequest(body); err != nil {
 				return err
