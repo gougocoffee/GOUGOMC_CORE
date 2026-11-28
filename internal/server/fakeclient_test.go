@@ -186,6 +186,33 @@ func TestFakeClientPlayerVisibility(t *testing.T) {
 	t.Fatalf("A 未看见 B added=%d removed=%d list=%d", added, removed, list)
 }
 
+// TestFakeClientMoveBroadcast  B 走动后，A 应收到 MovePlayer(19)（互相看到移动）。
+func TestFakeClientMoveBroadcast(t *testing.T) {
+	wp, err := world.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := runSessionWith(t, wp, false, 4)
+	defer a.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(a, pos, 200*time.Millisecond)
+
+	b := runSessionWith(t, wp, false, 4)
+	defer b.Stop()
+	pos2 := [3]float32{pos[0] + 6, pos[1], pos[2] + 6}
+	idleFor(b, pos2, 300*time.Millisecond)
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if a.MoveSeen() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("A 未收到 B 的移动广播 MovePlayer")
+}
+
 // TestFakeClientFallDamage  生存模式摔落 5 格应扣 2 血（20→18）。
 func TestFakeClientFallDamage(t *testing.T) {
 	c, wp := runSession(t, false, 4)

@@ -93,6 +93,10 @@ type Session struct {
 	worldPlayerID uint64
 	// pos 是玩家当前位置（PlayerAuthInput 更新），用于 AddPlayer/传送。
 	pos [3]float32
+	// 移动广播节流（仅 playWorld goroutine 访问）。
+	lastBcastPos [3]float32
+	haveBcast    bool
+	moveTick     uint64
 
 	// world 是共享的世界提供器，负责区块加载/生成与方块持久化。
 	world *world.Provider

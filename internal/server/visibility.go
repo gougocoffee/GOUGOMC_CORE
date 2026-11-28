@@ -45,6 +45,23 @@ func (s *Session) announcePresence() {
 	}
 }
 
+// broadcastMove 把本玩家的走动以 MovePlayer(Normal) 广播给其他会话，位移超过阈值才发（节流）。
+// 仅 playWorld goroutine 调用，故节流字段无需加锁。
+func (s *Session) broadcastMove(pos [3]float32) {
+	s.moveTick++
+	if s.haveBcast {
+		dx := pos[0] - s.lastBcastPos[0]
+		dy := pos[1] - s.lastBcastPos[1]
+		dz := pos[2] - s.lastBcastPos[2]
+		if dx*dx+dy*dy+dz*dz < 0.0025 { // 0.05 格阈值
+			return
+		}
+	}
+	s.lastBcastPos = pos
+	s.haveBcast = true
+	worldHub.broadcastExcept(s, protocol.PacketMovePlayer, protocol.MovePlayerNormalBody(s.worldPlayerID, pos, true, s.moveTick))
+}
+
 // broadcastDeparture 离开时通知其他会话移除自己的实体与玩家列表条目。
 func (s *Session) broadcastDeparture() {
 	uuid := parseUUID(s.Identity.UUID)

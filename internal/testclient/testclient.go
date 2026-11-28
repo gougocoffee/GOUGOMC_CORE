@@ -299,6 +299,13 @@ func (c *Client) StartReader() {
 	}()
 }
 
+// MoveSeen 返回是否收到过 MovePlayer(19)。
+func (c *Client) MoveSeen() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Moved
+}
+
 // PresenceStats 返回玩家可见性计数（AddPlayer/RemoveActor/PlayerList）。
 func (c *Client) PresenceStats() (added, removed, list int) {
 	c.mu.Lock()

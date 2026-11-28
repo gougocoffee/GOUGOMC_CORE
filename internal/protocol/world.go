@@ -296,6 +296,27 @@ func MovePlayerBody(pos [3]float32, tick uint64) []byte {
 	return putUvar64(b, tick)
 }
 
+// MovePlayerNormalBody 生成普通移动（Mode=0 Normal，无 TeleportData）的 MovePlayer(19) 负载，
+// 用于把某玩家的走动广播给其他会话。runtimeID 为该玩家的世界实体 ID。
+func MovePlayerNormalBody(runtimeID uint64, pos [3]float32, onGround bool, tick uint64) []byte {
+	b := putUvar64(nil, runtimeID)
+	for _, v := range pos {
+		b = putF32(b, v)
+	}
+	b = putF32(b, 0) // pitch
+	b = putF32(b, 0) // yaw
+	b = putF32(b, 0) // headYaw
+	b = append(b, 0) // MoveModeNormal
+	if onGround {
+		b = append(b, 1)
+	} else {
+		b = append(b, 0)
+	}
+	b = putUvar64(b, 0) // RiddenEntityRuntimeID
+	b = append(b, 0)    // 无 TeleportData
+	return putUvar64(b, tick)
+}
+
 // RequestAbility 用索引枚举（Flying=9），UpdateAbilities 用位掩码（见 AbilityFlying）。
 const AbilityFlyingIndex = 9
 

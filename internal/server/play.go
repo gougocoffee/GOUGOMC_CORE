@@ -125,6 +125,7 @@ func (s *Session) playWorld() error {
 			y := math.Float32frombits(binary.LittleEndian.Uint32(body[12:16]))
 			z := math.Float32frombits(binary.LittleEndian.Uint32(body[16:20]))
 			s.setPos([3]float32{x, y, z})
+			s.broadcastMove([3]float32{x, y, z})
 			cx, cz := chunkCoord(x), chunkCoord(z)
 			if err := s.streamChunks(cx, cz, [3]int32{int32(math.Floor(float64(x))), int32(math.Floor(float64(y))), int32(math.Floor(float64(z)))}); err != nil {
 				return err
