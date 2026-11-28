@@ -18,9 +18,11 @@ import (
 // （BlobStatus 缺失=0、命中 12/8/7…，共 279 个包），于是它根本不来索取子区块——714 列
 // 只发了 228 个 175 请求，其余列永远没有方块数据，出生点周围就是一圈洞。超平坦世界里
 // 每列子区块负载完全相同、哈希也就完全相同，客户端持久缓存里那条记录一旦残留就会
-// 一直"命中"。因此这里强制关掉 blob 缓存，只走 dragonfly 的 sendNetworkChunk 分支：
-// 58 带 CacheEnabled=false，174 应答把子区块负载整段内联。
-const useBlobCache = false
+// 但缓存路径的整体观感明显更好（整片地面出现，只剩玩家身边一圈洞），而关缓存后
+// 客户端虽然对每列都发索取、我们也都回了，画面却整片消失——说明客户端只认它自己
+// 的缓存/哈希语义。故保留缓存路径，并用在途背压把"发了但客户端还没索取"的列压到
+// dragonfly 同款的 8 列以内。
+const useBlobCache = true
 
 // packetPlayerAuthInput 是客户端每 tick 上报的移动/输入包。
 const packetPlayerAuthInput = 144
@@ -65,6 +67,7 @@ func (s *Session) sendChunk(cx, cz int32) error {
 		return err
 	}
 	s.sentChunks[key] = true
+	s.outstanding++
 	return nil
 }
 
@@ -89,7 +92,13 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 		s.reqCols = map[[2]int32]bool{}
 	}
 	for _, off := range req.Offsets {
-		s.reqCols[[2]int32{req.Center[0] + int32(off[0]), req.Center[2] + int32(off[2])}] = true
+		col := [2]int32{req.Center[0] + int32(off[0]), req.Center[2] + int32(off[2])}
+		if !s.reqCols[col] {
+			s.reqCols[col] = true
+			if s.outstanding > 0 {
+				s.outstanding--
+			}
+		}
 	}
 	if len(s.reqCols) >= 20 && len(s.reqCols)%20 == 0 {
 		s.logf("%s 交付核对：已发 %d 列，客户端索取过 %d 列，差额 %d 列", s.remote,
@@ -490,6 +499,16 @@ func (s *Session) streamChunks(cx, cz int32, blockPos [3]int32) error {
 	// 实际补发到 7 环），避免最外圈因为缺邻居而露缝。
 	r := int32(s.viewRadius) + chunkStreamPadding
 	budget := chunksPerTick
+	// dragonfly sendChunks：toLoad = min(4, 8-len(openChunkTransactions))，在途满 8 列
+	// 就本 tick 不发新列，等客户端把上一批发完索取请求再继续。
+	if left := 8 - s.outstanding; left < budget {
+		budget = left
+	}
+	if budget < 1 {
+		// 在途已满也不彻底停摆：保留每 tick 1 列的推进量，避免个别列客户端不来索取
+		// 就把整条流卡死。
+		budget = 1
+	}
 	// 按切比雪夫环由近及远遍历，圆内（dx²+dz²<=r²）的未发区块优先补发。
 	for d := int32(0); d <= r && budget > 0; d++ {
 		for dx := -d; dx <= d && budget > 0; dx++ {

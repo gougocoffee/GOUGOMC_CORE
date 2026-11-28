@@ -110,6 +110,9 @@ type Session struct {
 	clientCache bool
 	// 交付统计：已下发多少列区块、客户端实际索取了多少列，两者差额就是没拿到数据的列。
 	reqCols map[[2]int32]bool
+	// outstanding 是"已下发 58、客户端还没来索取"的列数，用来对齐 dragonfly 的
+	// openChunkTransactions 背压（最多 8 列在途），避免把客户端网格队列灌爆。
+	outstanding int
 	// blobs 是待客户端确认的 blob 缓存（哈希→数据）。
 	blobs map[uint64][]byte
 

@@ -274,8 +274,8 @@ func (p *Provider) HeightMap(cx, cz int32, ind int) (byte, [16][16]int8) {
 	allHigh, allLow := true, true
 	for z := 0; z < 16; z++ {
 		for x := 0; x < 16; x++ {
-			// 与 dragonfly chunk.HeightMap 语义一致：列高 = 最高非空气方块 y+1（0 表示全空气）。
-			// 子区块高度图写的是“高度”而非方块索引；最高方块位于本子区块顶层时高度 16 归入上一子区块。
+			// 与 dragonfly 一致：子区块高度图写的是"最高非空气方块在本子区块内的局部 y"
+			// （0..15，全空气列记 -1 / 16 由下面的比较分支给出），不是 y+1。
 			hCol, localY := -1, 0
 			for i := SubChunkCount - 1; i >= 0; i-- {
 				sc := c.Sub[i]
@@ -284,16 +284,13 @@ func (p *Provider) HeightMap(cx, cz int32, ind int) (byte, [16][16]int8) {
 				}
 				for y := 15; y >= 0; y-- {
 					if sc.Layers[0].At(x, y, z) != air {
-						hCol, localY = i, y+1
+						hCol, localY = i, y
 						break
 					}
 				}
 				if hCol >= 0 {
 					break
 				}
-			}
-			if hCol >= 0 && localY == 16 {
-				hCol, localY = hCol+1, 0
 			}
 			switch {
 			case hCol > ind:
