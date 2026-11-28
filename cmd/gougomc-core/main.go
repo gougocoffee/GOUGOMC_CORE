@@ -21,7 +21,7 @@ import (
 )
 
 // Version 是当前服务端版本。
-const Version = "0.7.0"
+const Version = "0.8.0"
 
 // online 是当前完成登录的玩家数，显示在服务器列表里。
 var online atomic.Int32
@@ -107,7 +107,7 @@ func main() {
 		}()
 	}
 
-	log.Printf("监听 %s（已支持登录与加密，进入世界尚未实现）", listener.Addr())
+	log.Printf("监听 %s（已支持登录、加密与进入世界）", listener.Addr())
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -122,7 +122,7 @@ func main() {
 	}
 }
 
-// handle 在一条连接上完成登录，然后持续读取客户端的数据包。进入世界尚未实现。
+// handle 在一条连接上完成登录与进入世界，然后持续读取客户端的数据包。
 func handle(conn *raknet.Conn, onClosed func()) {
 	remote := conn.RemoteAddr()
 	log.Printf("连接建立 %s guid=%d mtu=%d", remote, conn.ID(), conn.MTU())

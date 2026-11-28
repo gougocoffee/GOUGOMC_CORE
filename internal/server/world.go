@@ -1,0 +1,122 @@
+package server
+
+import (
+	"fmt"
+
+	"gougomc/core/internal/protocol"
+	"gougomc/core/internal/wire"
+)
+
+// playStatusPlayerSpawn 是 PlayStatus 的「玩家出生」状态。
+const playStatusPlayerSpawn int32 = 3
+
+// worldSpawn 是平坦世界的出生点：草方块在 y5，玩家站在 y6。
+var worldSpawn = [3]int32{0, 6, 0}
+
+// enterWorld 走资源包协商之后的进世界流程：生物群系表、StartGame、
+// 视距协商、区块下发，等客户端宣告本地玩家初始化后报出生。
+func (s *Session) enterWorld() error {
+	// 注册表前置：物品、实体标识、创造栏、配方、纹饰、已解锁配方、命令表。
+	// 客户端缺实体标识表就无法生成本地玩家（Boat 断开）。
+	registries := []struct {
+		id   uint32
+		body []byte
+	}{
+		{protocol.PacketItemRegistry, protocol.ItemRegistryBody()},
+		{protocol.PacketAvailableActorIdentifiers, protocol.ActorIdentifiersBody()},
+		{protocol.PacketCreativeContent, protocol.CreativeContentBody()},
+		{protocol.PacketCraftingData, protocol.CraftingDataBody()},
+		{protocol.PacketTrimData, protocol.TrimDataBody()},
+		{protocol.PacketUnlockedRecipes, protocol.UnlockedRecipesBody()},
+		{protocol.PacketAvailableCommands, protocol.AvailableCommandsBody()},
+		{protocol.PacketFeatureRegistry, protocol.FeatureRegistryBody()},
+		{protocol.PacketCurrentStructureFeature, protocol.CurrentStructureFeatureBody()},
+	}
+	for _, r := range registries {
+		if err := s.send(r.id, r.body); err != nil {
+			return fmt.Errorf("进世界: 发送注册表 %d: %w", r.id, err)
+		}
+	}
+	if err := s.send(protocol.PacketBiomeDefinitionList, protocol.BiomeDefinitionListBody()); err != nil {
+		return fmt.Errorf("进世界: 发送群系表: %w", err)
+	}
+	// 结构数据与体素形状必须在 StartGame 之前到达。
+	if err := s.send(protocol.PacketJigsawStructureData, protocol.JigsawStructureBody()); err != nil {
+		return fmt.Errorf("进世界: 发送拼图结构数据: %w", err)
+	}
+	if err := s.send(protocol.PacketVoxelShapes, protocol.VoxelShapesBody()); err != nil {
+		return fmt.Errorf("进世界: 发送体素形状: %w", err)
+	}
+	eye := [3]float32{float32(worldSpawn[0]) + 0.5, float32(worldSpawn[1]), float32(worldSpawn[2]) + 0.5}
+	if err := s.send(protocol.PacketStartGame, protocol.StartGameBody("GougoMC", worldSpawn, eye)); err != nil {
+		return fmt.Errorf("进世界: 发送 StartGame: %w", err)
+	}
+	for {
+		id, body, err := s.next()
+		if err != nil {
+			return err
+		}
+		switch id {
+		case packetDisconnect:
+			reason, message := parseDisconnect(body)
+			return fmt.Errorf("进世界: 客户端断开（原因 %d）%s", reason, message)
+		case protocol.PacketRequestChunkRadius:
+			radius, _, err := wire.Uint32(body)
+			if err != nil {
+				return fmt.Errorf("进世界: 读视距请求: %w", err)
+			}
+			if radius < 4 {
+				radius = 4
+			}
+			if radius > 16 {
+				radius = 16
+			}
+			if err := s.send(protocol.PacketChunkRadiusUpdated, wire.PutUint32(nil, radius)); err != nil {
+				return fmt.Errorf("进世界: 发送视距: %w", err)
+			}
+			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(worldSpawn, radius)); err != nil {
+				return fmt.Errorf("进世界: 发送区块发布范围: %w", err)
+			}
+			// 出生状态必须在区块之前发出：客户端收到它才肯完成本地玩家初始化，
+			// 之后才会回 SetLocalPlayerAsInitialised。顺序反了会互等死锁。
+			if err := s.send(packetPlayStatus, beInt32(playStatusPlayerSpawn)); err != nil {
+				return fmt.Errorf("进世界: 发送出生状态: %w", err)
+			}
+			if err := s.send(protocol.PacketUpdateAttributes, protocol.UpdateAttributesBody(protocol.PlayerAttributes())); err != nil {
+				return fmt.Errorf("进世界: 发送玩家属性: %w", err)
+			}
+			if err := s.send(protocol.PacketSetPlayerGameType, protocol.SetPlayerGameTypeBody(1)); err != nil {
+				return fmt.Errorf("进世界: 发送游戏模式: %w", err)
+			}
+			if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1)); err != nil {
+				return fmt.Errorf("进世界: 发送能力: %w", err)
+			}
+			if err := s.send(protocol.PacketSetSpawnPosition, protocol.SetSpawnPositionBody(worldSpawn)); err != nil {
+				return fmt.Errorf("进世界: 发送出生点: %w", err)
+			}
+			// 物品栏四个窗口都要同步，客户端出生后立即渲染快捷栏，缺了会崩。
+			for _, inv := range []struct {
+				window uint32
+				slots  int
+			}{{0, 36}, {124, 54}, {119, 1}, {120, 4}} {
+				if err := s.send(protocol.PacketInventoryContent, protocol.InventoryContentBody(inv.window, inv.slots)); err != nil {
+					return fmt.Errorf("进世界: 发送物品栏 %d: %w", inv.window, err)
+				}
+			}
+			payload := protocol.FlatChunkPayload()
+			for dx := int32(-1); dx <= 1; dx++ {
+				for dz := int32(-1); dz <= 1; dz++ {
+					if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(dx, dz, protocol.OverworldSubChunks, payload)); err != nil {
+						return fmt.Errorf("进世界: 发送区块 %d,%d: %w", dx, dz, err)
+					}
+				}
+			}
+			s.logf("%s 已下发 9 个区块，视距 %d", s.remote, radius)
+		case protocol.PacketSetLocalPlayerAsInitialised:
+			s.logf("%s 进入世界（本地玩家已初始化）", s.remote)
+			return nil
+		default:
+			s.logf("%s 进世界阶段收到包 id=%d，忽略", s.remote, id)
+		}
+	}
+}

@@ -207,6 +207,9 @@ func (s *Session) Serve() error {
 	if err := s.negotiateResourcePacks(); err != nil {
 		return err
 	}
+	if err := s.enterWorld(); err != nil {
+		return err
+	}
 	seen := map[uint32]bool{}
 	for {
 		id, _, err := s.next()

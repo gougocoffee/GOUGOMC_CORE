@@ -1,0 +1,384 @@
+package protocol
+
+import (
+	"encoding/binary"
+	"math"
+
+	"gougomc/core/internal/wire"
+)
+
+// 进世界阶段用到的数据包 ID（1.26.60 / 协议 2225）。
+const (
+	PacketStartGame                   = 11
+	PacketLevelChunk                  = 58
+	PacketRequestChunkRadius          = 69
+	PacketChunkRadiusUpdated          = 70
+	PacketNetworkChunkPublisherUpdate = 121
+	PacketBiomeDefinitionList         = 122
+	PacketSetLocalPlayerAsInitialised = 113
+)
+
+// 平坦世界用到的方块运行时 ID：vanilla 方块状态表（23960 项）里的下标，
+// 协议 2225 客户端内置同一张表，网络调色板直接引用这些下标。
+const (
+	BlockAir     uint32 = 18894
+	BlockStone   uint32 = 3317
+	BlockDirt    uint32 = 14825
+	BlockGrass   uint32 = 16313
+	BlockBedrock uint32 = 19770
+)
+
+// BiomePlains 是 plains 的 vanilla 生物群系 ID。
+const BiomePlains uint32 = 1
+
+func putF32(b []byte, v float32) []byte {
+	return binary.LittleEndian.AppendUint32(b, math.Float32bits(v))
+}
+
+func putI16(b []byte, v int16) []byte {
+	return binary.LittleEndian.AppendUint16(b, uint16(v))
+}
+
+func putI32(b []byte, v int32) []byte {
+	return binary.LittleEndian.AppendUint32(b, uint32(v))
+}
+
+func putI64(b []byte, v int64) []byte {
+	return binary.LittleEndian.AppendUint64(b, uint64(v))
+}
+
+func putU64(b []byte, v uint64) []byte {
+	return binary.LittleEndian.AppendUint64(b, v)
+}
+
+func putZ32(b []byte, v int32) []byte {
+	return binary.AppendVarint(b, int64(v))
+}
+
+func putZ64(b []byte, v int64) []byte {
+	return binary.AppendVarint(b, v)
+}
+
+func putUvar64(b []byte, v uint64) []byte {
+	return binary.AppendUvarint(b, v)
+}
+
+func putBlockPos(b []byte, p [3]int32) []byte {
+	b = putZ32(b, p[0])
+	b = putZ32(b, p[1])
+	return putZ32(b, p[2])
+}
+
+// emptyNBT 是 network little-endian 的空根复合标签。
+var emptyNBT = []byte{0x0a, 0x00, 0x00}
+
+// StartGameBody 生成 StartGame 负载：平坦超世界、生存以外的创造模式、
+// 无资源包无实验无自定义方块。字段顺序对照 gophertunnel 协议 2225 的 Marshal。
+func StartGameBody(worldName string, spawn [3]int32, eye [3]float32) []byte {
+	b := make([]byte, 0, 256)
+	b = putZ64(b, 1)    // EntityUniqueID
+	b = putUvar64(b, 1) // EntityRuntimeID
+	b = putZ32(b, 1)    // PlayerGameMode: 创造
+	b = putF32(b, eye[0])
+	b = putF32(b, eye[1])
+	b = putF32(b, eye[2])
+	b = putF32(b, 0) // Pitch
+	b = putF32(b, 0) // Yaw
+	b = putI64(b, 123456789)
+	b = putI16(b, 0) // SpawnBiomeType
+	b = wire.PutString(b, "plains")
+	b = putZ32(b, 0) // Dimension: 超世界
+	b = putZ32(b, 2) // Generator: 平坦
+	b = putZ32(b, 1) // WorldGameMode: 创造
+	b = append(b, 0) // Hardcore
+	b = putZ32(b, 0) // Difficulty: 和平
+	b = putBlockPos(b, spawn)
+	b = append(b, 1)         // AchievementsDisabled
+	b = putZ32(b, 0)         // EditorWorldType
+	b = append(b, 0, 0)      // CreatedInEditor, ExportedFromEditor
+	b = append(b, 0)         // EditorLevelMigrationVersion
+	b = putZ32(b, -1)        // DayCycleLockTime: 不锁定
+	b = wire.PutUint32(b, 0) // EducationEditionOffer
+	b = append(b, 0)         // EducationFeaturesEnabled
+	b = wire.PutString(b, "")
+	b = putF32(b, 0)                         // RainLevel
+	b = putF32(b, 0)                         // LightningLevel
+	b = append(b, 0)                         // ConfirmedPlatformLockedContent
+	b = append(b, 1)                         // MultiPlayerGame
+	b = append(b, 0)                         // LANBroadcastEnabled
+	b = putZ32(b, 0)                         // XBLBroadcastMode
+	b = putZ32(b, 0)                         // PlatformBroadcastMode
+	b = append(b, 1)                         // CommandsEnabled
+	b = append(b, 0)                         // TexturePackRequired
+	b = wire.PutUint32(b, 0)                 // GameRules: 空
+	b = putI32(b, 0)                         // Experiments: 空（定长 uint32 计数）
+	b = append(b, 0)                         // ExperimentsPreviouslyToggled
+	b = append(b, 0)                         // BonusChestEnabled
+	b = append(b, 0)                         // StartWithMapEnabled
+	b = append(b, 1)                         // PlayerPermissions: 成员
+	b = putI32(b, 4)                         // ServerChunkTickRadius
+	b = append(b, 0, 0, 0, 0, 0, 0, 0, 0, 0) // 九个锁定/模板/Persona 布尔
+	b = append(b, 0)                         // EmoteChatMuted
+	b = wire.PutString(b, CurrentVersion)
+	b = putI32(b, 0) // LimitedWorldWidth
+	b = putI32(b, 0) // LimitedWorldDepth
+	b = append(b, 1) // NewNether
+	b = wire.PutString(b, "")
+	b = wire.PutString(b, "") // EducationSharedResourceURI
+	b = append(b, 0)          // ForceExperimentalGameplay: 无
+	b = append(b, 0)          // ChatRestrictionLevel
+	b = append(b, 0)          // DisablePlayerInteractions
+	b = putZ32(b, 0)          // ServerEditorConnectionPolicy
+	b = append(b, 0)          // AllowAnonymousBlockDropsInEditorWorlds
+	b = wire.PutString(b, "gougomc-core")
+	b = wire.PutString(b, worldName)
+	b = wire.PutString(b, "")                                     // TemplateContentIdentity
+	b = append(b, 0)                                              // Trial
+	b = putZ32(b, 0)                                              // PlayerMovementSettings.RewindHistorySize
+	b = append(b, 0)                                              // ServerAuthoritativeBlockBreaking
+	b = putI64(b, 0)                                              // Time
+	b = putZ32(b, 0)                                              // EnchantmentSeed
+	b = wire.PutUint32(b, 0)                                      // Blocks: 无自定义方块
+	b = wire.PutString(b, "515bdb57-283b-3ef0-baa4-b6951e83398e") // MultiPlayerCorrelationID
+	b = append(b, 1)                                              // ServerAuthoritativeInventory
+	b = wire.PutString(b, CurrentVersion)
+	b = append(b, emptyNBT...)         // PropertyData
+	b = putU64(b, 0)                   // ServerBlockStateChecksum: 0 表示不校验
+	b = append(b, make([]byte, 16)...) // WorldTemplateID
+	b = append(b, 0)                   // ClientSideGeneration
+	b = append(b, 0)                   // UseBlockNetworkIDHashes
+	b = append(b, 1)                   // ServerAuthoritativeSound
+	b = append(b, 0)                   // ServerJoinInformation: 无
+	b = wire.PutString(b, "")
+	b = wire.PutString(b, "")
+	b = wire.PutString(b, "")
+	b = wire.PutString(b, "")
+	return b
+}
+
+// BiomeDefinitionListBody 只声明 plains 一个群系：区块里的群系调色板引用 ID 1。
+func BiomeDefinitionListBody() []byte {
+	b := wire.PutUint32(nil, 1)
+	b = putI16(b, 0) // NameIndex: StringList[0]
+	b = putI16(b, int16(BiomePlains))
+	b = putF32(b, 0.8)      // Temperature
+	b = putF32(b, 0.4)      // Downfall
+	b = putF32(b, 0)        // FoliageSnow
+	b = putF32(b, 0.125)    // Depth
+	b = putF32(b, 0.05)     // Scale
+	b = putI32(b, 0x3f76e4) // MapWaterColour
+	b = append(b, 1)        // Rain
+	b = append(b, 0)        // Tags: 无
+	b = append(b, 0)        // ChunkGeneration: 无
+	b = wire.PutUint32(b, 1)
+	b = wire.PutString(b, "plains")
+	return b
+}
+
+// paletteBits 返回调色板占用的位数，规则与 vanilla 一致：1,2,3,4,5,6,8,16。
+func paletteBits(n int) int {
+	for _, s := range []int{1, 2, 3, 4, 5, 6, 8, 16} {
+		if n <= 1<<s {
+			return s
+		}
+	}
+	return 16
+}
+
+// encodeStorage 编码一个 4096 格的调色板存储（network 版）：
+// 头字节 = 位数<<1|1；单_entry 调色板用 0 位均匀存储（头字节 0x01，无索引字）。
+// 索引按 x|z<<4|y<<8 顺序、每字 32/位数 个（不整除时末尾补一个空字）。
+func encodeStorage(palette []uint32, at func(x, y, z int) int) []byte {
+	bits := paletteBits(len(palette))
+	if len(palette) == 1 {
+		b := []byte{0x01}
+		return putZ32(b, int32(palette[0]))
+	}
+	perWord := 32 / bits
+	words := 4096 / perWord
+	if 32%bits != 0 {
+		words++
+	}
+	b := make([]byte, 0, 1+words*4+16)
+	b = append(b, byte(bits<<1|1))
+	for w := 0; w < words; w++ {
+		var word uint32
+		for k := 0; k < perWord; k++ {
+			i := w*perWord + k
+			if i >= 4096 {
+				break
+			}
+			x, z, y := i&15, (i>>4)&15, i>>8
+			word |= uint32(at(x, y, z)) << (k * bits)
+		}
+		b = binary.LittleEndian.AppendUint32(b, word)
+	}
+	b = putZ32(b, int32(len(palette)))
+	for _, v := range palette {
+		b = putZ32(b, int32(v))
+	}
+	return b
+}
+
+// FlatChunkPayload 生成平坦世界的区块负载：y0 基岩、y1-3 石头、y4 泥土、
+// y5 草方块，其余空气；subCount 个子 chunk（从 y0 起），群系全 plains。
+// 末尾是边框方块计数 0 与空方块实体表。
+// OverworldSubChunks 是主世界竖直范围的子 chunk 数：[-64,320) 共 384 格 / 16 = 24。
+// 客户端按整个维度高度读取群系存储（与 SubChunkCount 无关），少发会在渲染时越界崩溃。
+const OverworldSubChunks = 24
+
+// FlatChunkPayload 生成主世界平坦区块负载：24 个子 chunk（版本 9，Y 索引为绝对坐标
+// arrayIndex-4），地形放在绝对 Y0..5（数组索引 4），其余为空；随后 24 个群系存储
+// （全 plains），末尾 1 字节边界方块计数 0。
+func FlatChunkPayload() []byte {
+	palette := []uint32{BlockBedrock, BlockStone, BlockDirt, BlockGrass, BlockAir}
+	b := make([]byte, 0, 4096)
+	for i := 0; i < OverworldSubChunks; i++ {
+		yIndex := byte(i - 4) // 绝对子 chunk 坐标：-64>>4 = -4
+		if i == 4 {
+			b = append(b, 9, 1, yIndex) // 版本 9、一层存储
+			b = append(b, encodeStorage(palette, func(x, y, z int) int {
+				switch y {
+				case 0:
+					return 0
+				case 1, 2, 3:
+					return 1
+				case 4:
+					return 2
+				case 5:
+					return 3
+				}
+				return 4
+			})...)
+		} else {
+			b = append(b, 9, 0, yIndex) // 版本 9、零层（全空气）
+		}
+	}
+	for i := 0; i < OverworldSubChunks; i++ {
+		b = append(b, encodeStorage([]uint32{BiomePlains}, nil)...)
+	}
+	return append(b, 0)
+}
+
+// LevelChunkBody 生成 LevelChunk 负载：全量子 chunk、不开 blob 缓存。
+func LevelChunkBody(x, z int32, subCount uint32, payload []byte) []byte {
+	b := putZ32(nil, x)
+	b = putZ32(b, z)
+	b = putZ32(b, 0) // Dimension
+	b = wire.PutUint32(b, subCount)
+	b = append(b, 0)         // SubChunkLimit: 无
+	b = append(b, 0)         // CacheEnabled
+	b = wire.PutUint32(b, 0) // BlobHashes
+	b = wire.PutBytes(b, payload)
+	return append(b, 0) // ClientBiomeUpdate
+}
+
+// ChunkPublisherBody 生成 NetworkChunkPublisherUpdate 负载。
+func ChunkPublisherBody(pos [3]int32, radius uint32) []byte {
+	b := putBlockPos(nil, pos)
+	b = wire.PutUint32(b, radius)
+	return putI32(b, 0) // SavedChunks: 空
+}
+
+// 属性与出生相关包 ID。
+const (
+	PacketUpdateAttributes  = 29
+	PacketSetPlayerGameType = 62
+)
+
+// attribute 是一条实体属性：最小/当前/最大 + 三个默认值 + 名称 + 空修饰器列表。
+type attribute struct {
+	name                                 string
+	min, value, max                      float32
+	defaultMin, defaultMax, defaultValue float32
+}
+
+// UpdateAttributesBody 生成 UpdateAttributes 负载：本地玩家（runtime 1）、属性列表、tick 0。
+func UpdateAttributesBody(attrs []attribute) []byte {
+	b := putUvar64(nil, 1) // EntityRuntimeID
+	b = wire.PutUint32(b, uint32(len(attrs)))
+	for _, a := range attrs {
+		b = putF32(b, a.min)
+		b = putF32(b, a.max)
+		b = putF32(b, a.value)
+		b = putF32(b, a.defaultMin)
+		b = putF32(b, a.defaultMax)
+		b = putF32(b, a.defaultValue)
+		b = wire.PutString(b, a.name)
+		b = wire.PutUint32(b, 0) // 修饰器：无
+	}
+	return putUvar64(b, 0)
+}
+
+// PlayerAttributes 是进世界时本地玩家应有的 vanilla 属性（满血满饥饿、常速）。
+func PlayerAttributes() []attribute {
+	const inf = float32(math.MaxFloat32)
+	return []attribute{
+		{"minecraft:health", 0, 20, 20, 0, 20, 20},
+		{"minecraft:absorption", 0, 0, inf, 0, inf, 0},
+		{"minecraft:player.hunger", 0, 20, 20, 0, 20, 20},
+		{"minecraft:player.saturation", 0, 20, 20, 0, 20, 20},
+		{"minecraft:player.exhaustion", 0, 0, 5, 0, 5, 0},
+		{"minecraft:player.level", 0, 0, 24791, 0, 24791, 0},
+		{"minecraft:player.experience", 0, 0, 1, 0, 1, 0},
+		{"minecraft:movement", 0, 0.1, inf, 0, inf, 0.1},
+	}
+}
+
+// SetPlayerGameTypeBody 生成 SetPlayerGameType 负载。
+func SetPlayerGameTypeBody(mode int32) []byte { return putZ32(nil, mode) }
+
+// 出生后补包 ID（对照 gophertunnel id.go 核实）。
+const (
+	PacketSetSpawnPosition = 43
+	PacketInventoryContent = 49
+	PacketUpdateAbilities  = 187
+)
+
+// emptyItem 追加一个空气物品实例：int16 网络ID 0、uint16 数量 0、
+// varuint32 元数据 0、bool 无网络堆栈ID、varuint32 方块runtime 0、varuint32 用户数据长度 0。
+func emptyItem(b []byte) []byte {
+	b = putI16(b, 0)
+	b = append(b, 0, 0) // uint16 数量
+	b = putUvar64(b, 0) // 元数据
+	b = append(b, 0)    // 无堆栈网络ID
+	b = putUvar64(b, 0) // 方块 runtime ID
+	b = putUvar64(b, 0) // 用户数据为空
+	return b
+}
+
+// InventoryContentBody 生成 InventoryContent 负载：窗口、slots 个空槽、
+// FullContainerName{0,无动态ID}、空 StorageItem。
+func InventoryContentBody(windowID uint32, slots int) []byte {
+	b := putUvar64(nil, uint64(windowID))
+	b = putUvar64(b, uint64(slots))
+	for i := 0; i < slots; i++ {
+		b = emptyItem(b)
+	}
+	b = append(b, 0, 0) // 容器ID 0 + 无动态容器ID
+	return emptyItem(b)
+}
+
+// SetSpawnPositionBody 生成 SetSpawnPosition 负载：玩家出生点、主世界。
+func SetSpawnPositionBody(pos [3]int32) []byte {
+	b := putZ32(nil, 0) // SpawnTypePlayer
+	b = putBlockPos(b, pos)
+	b = putZ32(b, 0) // DimensionOverworld
+	return putBlockPos(b, pos)
+}
+
+// UpdateAbilitiesBody 生成 UpdateAbilities 负载：本地玩家、成员权限、
+// 单个 base 层（全能力位集合，创造模式值：建造/挖掘/交互/攻击/无敌/即建/可飞）。
+func UpdateAbilitiesBody(uniqueID int64) []byte {
+	b := putI64(nil, uniqueID)
+	b = append(b, 1)    // PermissionLevelMember
+	b = append(b, 0)    // CommandPermissionLevelAny
+	b = putUvar64(b, 1) // 一个能力层
+	b = append(b, 1, 0) // uint16 LE：base 层
+	b = binary.LittleEndian.AppendUint32(b, (1<<20)-1)
+	b = binary.LittleEndian.AppendUint32(b, 0xD3F)
+	b = putF32(b, 0.05) // 飞行速度
+	b = putF32(b, 1.0)  // 垂直飞行速度
+	b = putF32(b, 0.1)  // 行走速度
+	return b
+}
