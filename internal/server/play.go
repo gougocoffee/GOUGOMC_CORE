@@ -54,7 +54,7 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	limit := s.world.HighestFilled(cx, cz)
 	biomes := s.world.BiomePayload(cx, cz)
 	var body []byte
-	if s.clientCache {
+	if useBlobCache && s.clientCache {
 		h := hashBlob(biomes)
 		s.trackBlob(h, biomes)
 		body = protocol.LevelChunkBodyBlob(cx, cz, limit, []uint64{h}, []byte{0})
@@ -85,7 +85,16 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 			maxY = off[1]
 		}
 	}
-	s.logf("%s SubChunkRequest 中心=%v 偏移=%d dy=[%d..%d] cache=%v", s.remote, req.Center, len(req.Offsets), minY, maxY, s.clientCache)
+	if s.reqCols == nil {
+		s.reqCols = map[[2]int32]bool{}
+	}
+	for _, off := range req.Offsets {
+		s.reqCols[[2]int32{req.Center[0] + int32(off[0]), req.Center[2] + int32(off[2])}] = true
+	}
+	if len(s.reqCols) >= 20 && len(s.reqCols)%20 == 0 {
+		s.logf("%s 交付核对：已发 %d 列，客户端索取过 %d 列，差额 %d 列", s.remote,
+			len(s.sentChunks), len(s.reqCols), len(s.sentChunks)-len(s.reqCols))
+	}
 	entries := make([]protocol.SubChunkEntry, 0, len(req.Offsets))
 	for _, off := range req.Offsets {
 		cx := req.Center[0] + int32(off[0])

@@ -108,6 +108,8 @@ type Session struct {
 
 	// clientCache 记录客户端是否启用 blob 缓存（ClientCacheStatus）。
 	clientCache bool
+	// 交付统计：已下发多少列区块、客户端实际索取了多少列，两者差额就是没拿到数据的列。
+	reqCols map[[2]int32]bool
 	// blobs 是待客户端确认的 blob 缓存（哈希→数据）。
 	blobs map[uint64][]byte
 
