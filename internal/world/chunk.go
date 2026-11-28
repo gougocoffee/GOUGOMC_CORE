@@ -129,7 +129,8 @@ func NewFlatChunk() *Chunk {
 	}
 	c.Sub[0] = &SubChunk{Layers: []*Storage{s}}
 	for i := range c.Biome {
-		c.Biome[i] = UniformStorage(plainsBiomeID)
+		// 与 dragonfly 默认一致用群系 0，确保超平坦网络字节与参考服逐字节相同。
+		c.Biome[i] = UniformStorage(0)
 	}
 	return c
 }
