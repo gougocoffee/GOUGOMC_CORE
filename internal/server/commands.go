@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"gougomc/core/internal/protocol"
@@ -52,8 +53,58 @@ func (s *Session) handleCommand(fields []string) error {
 	case "seed":
 		return s.reply(fmt.Sprintf("世界种子：%d", s.world.Seed()))
 
+	case "tp", "teleport":
+		if len(fields) < 4 {
+			return s.reply("用法：/tp <x> <y> <z>")
+		}
+		var pos [3]float32
+		for i := 0; i < 3; i++ {
+			v, err := strconv.ParseFloat(fields[i+1], 32)
+			if err != nil {
+				return s.reply("坐标不是数字：" + fields[i+1])
+			}
+			pos[i] = float32(v)
+		}
+		return s.teleport(pos)
+
+	case "spawn":
+		sp := s.world.Spawn()
+		return s.teleport([3]float32{float32(sp[0]) + 0.5, float32(sp[1]), float32(sp[2]) + 0.5})
+
+	case "time":
+		if len(fields) < 3 || strings.ToLower(fields[1]) != "set" {
+			return s.reply("用法：/time set <数值|day|noon|night|midnight>")
+		}
+		var val int32
+		switch strings.ToLower(fields[2]) {
+		case "day":
+			val = 1000
+		case "noon":
+			val = 6000
+		case "night":
+			val = 13000
+		case "midnight":
+			val = 18000
+		default:
+			v, err := strconv.Atoi(fields[2])
+			if err != nil {
+				return s.reply("时间不是数字：" + fields[2])
+			}
+			val = int32(v)
+		}
+		if err := s.send(protocol.PacketSetTime, protocol.SetTimeBody(val)); err != nil {
+			return err
+		}
+		return s.reply(fmt.Sprintf("时间已设为 %d", val))
+
+	case "save":
+		if err := s.world.Save(); err != nil {
+			return s.reply("保存失败：" + err.Error())
+		}
+		return s.reply("世界已保存到 LevelDB")
+
 	case "help", "?":
-		return s.reply("可用指令：/help /ver /about /seed /gamemode <模式>\n模式可用 生存/创造/冒险/旁观 或 0-3")
+		return s.reply("可用指令：/help /ver /about /seed /gamemode /tp /spawn /time set /save\n模式可用 生存/创造/冒险/旁观 或 0-3")
 
 	default:
 		return s.reply("未知指令：/" + fields[0] + "，输入 /help 查看可用指令")
@@ -63,4 +114,19 @@ func (s *Session) handleCommand(fields []string) error {
 // reply 发送一条系统消息。
 func (s *Session) reply(msg string) error {
 	return s.send(protocol.PacketText, protocol.TextSystemBody(msg))
+}
+
+// teleport 用 MovePlayer(19) 把本地玩家传送到 pos（脚底坐标），并刷新发布中心。
+func (s *Session) teleport(pos [3]float32) error {
+	if err := s.send(protocol.PacketMovePlayer, protocol.MovePlayerBody(pos, 0)); err != nil {
+		return err
+	}
+	cx, cz := chunkCoord(pos[0]), chunkCoord(pos[2])
+	s.lastCenter = [2]int32{cx, cz}
+	blockPos := [3]int32{int32(pos[0]), int32(pos[1]), int32(pos[2])}
+	if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(blockPos, s.viewRadius<<4)); err != nil {
+		return err
+	}
+	s.logf("%s 传送到 (%.1f,%.1f,%.1f)", s.remote, pos[0], pos[1], pos[2])
+	return s.reply(fmt.Sprintf("已传送到 (%.1f, %.1f, %.1f)", pos[0], pos[1], pos[2]))
 }

@@ -259,7 +259,27 @@ const (
 	PacketRequestAbility       = 184
 	PacketUpdateAbilities      = 187
 	PacketCommandRequest       = 77
+	PacketMovePlayer           = 19
 )
+
+// MovePlayerBody 生成服务端→客户端的 MovePlayer(19) 传送负载（Mode=Teleport，
+// 带 TeleportData{Cause=Command}），用于 /tp、/spawn（对照 gophertunnel move_player.go）。
+func MovePlayerBody(pos [3]float32, tick uint64) []byte {
+	b := putUvar64(nil, 1) // 本地玩家 runtimeID
+	for _, v := range pos {
+		b = putF32(b, v)
+	}
+	b = putF32(b, 0) // pitch
+	b = putF32(b, 0) // yaw
+	b = putF32(b, 0) // headYaw
+	b = append(b, 2) // MoveModeTeleport
+	b = append(b, 1) // OnGround
+	b = putUvar64(b, 0)
+	b = append(b, 1) // 有 TeleportData
+	b = putZ32(b, 3) // TeleportCauseCommand
+	b = putZ32(b, 0)
+	return putUvar64(b, tick)
+}
 
 // RequestAbility 用索引枚举（Flying=9），UpdateAbilities 用位掩码（见 AbilityFlying）。
 const AbilityFlyingIndex = 9

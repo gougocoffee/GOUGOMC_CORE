@@ -87,6 +87,8 @@ type Client struct {
 	SubChunks int               // 收到的 SubChunk 包数
 	Flying    *bool             // 最近一次 UpdateAbilities 的飞行位
 	SawSpawn  bool              // 收到 PlayStatus=3
+	Moved     bool              // 收到 MovePlayer(19)
+	Time      *int32            // 最近一次 SetTime 值
 	stop      chan struct{}
 }
 
@@ -260,6 +262,12 @@ func (c *Client) StartReader() {
 				if len(body) >= 4 && binary.BigEndian.Uint32(body) == 3 {
 					c.SawSpawn = true
 				}
+			case protocol.PacketMovePlayer:
+				c.Moved = true
+			case protocol.PacketSetTime:
+				if v, n := z32(body); n > 0 {
+					c.Time = &v
+				}
 			}
 			c.mu.Unlock()
 		}
@@ -302,6 +310,18 @@ func (c *Client) Ability(flying bool) error {
 	}
 	b = append(b, v)
 	return c.send(protocol.PacketRequestAbility, b)
+}
+
+// Command 发送 CommandRequest(77)。
+func (c *Client) Command(line string) error {
+	return c.send(77, wire.PutString(nil, line))
+}
+
+// CmdStats 返回传送/时间快照。
+func (c *Client) CmdStats() (moved bool, time *int32) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Moved, c.Time
 }
 
 // ---- 登录身份（离线自签 ES384） ----

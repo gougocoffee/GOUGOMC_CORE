@@ -102,6 +102,29 @@ func TestFakeClientFlightAbility(t *testing.T) {
 	waitFlying(t, c, false)
 }
 
+// TestFakeClientCommands  /tp 触发 MovePlayer、/time set 触发 SetTime、/save 回确认。
+func TestFakeClientCommands(t *testing.T) {
+	c, wp := runSession(t, false, 4)
+	defer c.Stop()
+	sp := wp.Spawn()
+	pos := [3]float32{float32(sp[0]) + 0.5, float32(sp[1]) + 1.62, float32(sp[2]) + 0.5}
+	idleFor(c, pos, 200*time.Millisecond)
+
+	_ = c.Command("/tp 32 -60 32")
+	_ = c.Command("/time set day")
+	_ = c.Command("/save")
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		moved, tm := c.CmdStats()
+		if moved && tm != nil && *tm == 1000 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	moved, tm := c.CmdStats()
+	t.Fatalf("命令未生效 moved=%v time=%v", moved, tm)
+}
+
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
