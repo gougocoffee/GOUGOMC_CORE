@@ -53,16 +53,12 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	//     RawPayload=群系+[0]
 	// 两者方块数据都不随 58 下发，等客户端发 SubChunkRequest(175) 再按偏移回 SubChunk(174)。
 	// 这条路径每列区块都有客户端来索取，交付是否成功可见可查，不会像内联那样"发了但没生效"。
-	limit := s.world.HighestFilled(cx, cz)
-	biomes := s.world.BiomePayload(cx, cz)
-	var body []byte
-	if useBlobCache && s.clientCache {
-		h := hashBlob(biomes)
-		s.trackBlob(h, biomes)
-		body = protocol.LevelChunkBodyBlob(cx, cz, limit, []uint64{h}, []byte{0})
-	} else {
-		body = protocol.LevelChunkRequestBody(cx, cz, limit, append(biomes, 0))
-	}
+	// 回到真机上观感最好的一次：58 直接带 24 个子区块全量负载（CacheEnabled=false），
+	// 客户端不必再发 SubChunkRequest。请求路径在真机上反复出现"数据都发了却不渲染"，
+	// 而全量内联时地面基本连片。
+	payload := s.world.NetworkPayload(cx, cz)
+	payload = append(payload, 0) // 边界方块计数
+	body := protocol.LevelChunkBody(cx, cz, uint32(world.SubChunkCount), payload)
 	if err := s.send(protocol.PacketLevelChunk, body); err != nil {
 		return err
 	}
@@ -528,16 +524,6 @@ func (s *Session) streamChunks(cx, cz int32, blockPos [3]int32) error {
 	// 实际补发到 7 环），避免最外圈因为缺邻居而露缝。
 	r := int32(s.viewRadius) + chunkStreamPadding
 	budget := chunksPerTick
-	// dragonfly sendChunks：toLoad = min(4, 8-len(openChunkTransactions))，在途满 8 列
-	// 就本 tick 不发新列，等客户端把上一批发完索取请求再继续。
-	if left := 8 - s.outstanding; left < budget {
-		budget = left
-	}
-	if budget < 1 {
-		// 在途已满也不彻底停摆：保留每 tick 1 列的推进量，避免个别列客户端不来索取
-		// 就把整条流卡死。
-		budget = 1
-	}
 	// 按切比雪夫环由近及远遍历，圆内（dx²+dz²<=r²）的未发区块优先补发。
 	for d := int32(0); d <= r && budget > 0; d++ {
 		for dx := -d; dx <= d && budget > 0; dx++ {
