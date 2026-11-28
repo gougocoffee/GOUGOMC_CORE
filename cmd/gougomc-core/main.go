@@ -65,6 +65,7 @@ func main() {
 		log.Fatalf("加载 NetherNet 身份失败: %v", err)
 	}
 	nether.SetAllowAnonymous(*anonymous)
+	nether.SetWorld(wp)
 	if *debug {
 		nether.SetTraceFunc(log.Printf)
 	}

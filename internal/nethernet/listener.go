@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gougomc/core/internal/server"
+	"gougomc/core/internal/world"
 )
 
 // Listener 接收客户端的 NetherNet 协商。每个协商单独开一个随机端口的 UDP 套接字，
@@ -18,6 +19,7 @@ type Listener struct {
 	allowAnonymous bool
 	logf           func(string, ...any)
 	trace          atomic.Pointer[func(string, ...any)]
+	world          *world.Provider
 
 	mu     sync.Mutex
 	peers  map[*Peer]struct{}
@@ -38,6 +40,9 @@ func NewListener(identityPrefix string, logf func(string, ...any)) (*Listener, e
 
 // SetAllowAnonymous 决定是否接受没有身份断言的提议。默认不接受。
 func (l *Listener) SetAllowAnonymous(allow bool) { l.allowAnonymous = allow }
+
+// SetWorld 绑定世界提供器，NetherNet 会话进世界前会注入到 Session。
+func (l *Listener) SetWorld(p *world.Provider) { l.world = p }
 
 // SetTraceFunc 设置调试输出函数。传 nil 关闭。
 func (l *Listener) SetTraceFunc(f func(string, ...any)) {
@@ -478,6 +483,7 @@ func (p *Peer) serveSession() {
 		p.close("登录失败: " + err.Error())
 		return
 	}
+	s.SetWorld(p.listener.world)
 	id := s.Identity
 	auth := "离线"
 	switch {
