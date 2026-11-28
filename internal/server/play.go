@@ -16,7 +16,7 @@ import (
 // 子区块应答把负载整段内联进 SubChunkEntry，完全不依赖客户端的持久缓存。
 // 真机上开着缓存时，客户端对每个哈希都回"已持有"（缺失=0），但地面只在极小一片渲染；
 // 内联路径每次都把方块数据实打实送一遍，用于排除"缓存里的旧负载没被应用"。
-const useBlobCache = false
+const useBlobCache = true
 
 // packetPlayerAuthInput 是客户端每 tick 上报的移动/输入包。
 const packetPlayerAuthInput = 144
@@ -25,10 +25,10 @@ const packetPlayerAuthInput = 144
 const packetText = 9
 
 // chunksPerTick 限制每个输入包最多补发的区块数，避免一次性灌满可靠通道。
-const chunksPerTick = 8
+const chunksPerTick = 4
 
 // chunkStreamPadding 是补发区块时在协商视距外多铺的环数。
-const chunkStreamPadding int32 = 2
+const chunkStreamPadding int32 = 0
 
 // sendChunk 下发一个区块。统一走全量内联 LevelChunk（SubChunkCount=24 + 全部子区块
 // + 群系）。真机实证：blob 缓存路径在部分客户端上只渲染出生点（缓存数据握手不可靠），
@@ -39,13 +39,25 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	if s.sentChunks[key] {
 		return nil
 	}
-	// 全量内联：对照 dragonfly 的经典路径（subChunkRequests=false，即 sendNetworkChunk
-	// 的非请求分支）——LevelChunk 直接带 SubChunkCount=24 的全部子区块 + 24 个群系存储，
-	// CacheEnabled=false，客户端不再发 SubChunkRequest，也不会摸它的持久缓存。
-	// 真机上请求路径（SubChunkCount=0 + 174 应答）只能渲染零星几块，这条路径绕开它。
-	payload := s.world.NetworkPayload(cx, cz)
-	payload = append(payload, 0) // 边界方块计数
-	if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(cx, cz, uint32(world.SubChunkCount), payload)); err != nil {
+	// 全量内联已经被真机证伪（地面只有零星几块、其余永久空洞），改回 dragonfly 的
+	// 子区块请求路径（session/chunk.go：subChunkRequests=true）：
+	//   - 开了 blob 缓存 → sendBlobHashes：SubChunkCount=0、SubChunkLimit=最高填充子区块
+	//     计数、CacheEnabled=true、BlobHashes=[群系哈希]、RawPayload=[0]
+	//   - 没开缓存 → sendNetworkChunk：SubChunkCount=0、SubChunkLimit 同上、
+	//     RawPayload=群系+[0]
+	// 两者方块数据都不随 58 下发，等客户端发 SubChunkRequest(175) 再按偏移回 SubChunk(174)。
+	// 这条路径每列区块都有客户端来索取，交付是否成功可见可查，不会像内联那样"发了但没生效"。
+	limit := s.world.HighestFilled(cx, cz)
+	biomes := s.world.BiomePayload(cx, cz)
+	var body []byte
+	if s.clientCache {
+		h := hashBlob(biomes)
+		s.trackBlob(h, biomes)
+		body = protocol.LevelChunkBodyBlob(cx, cz, limit, []uint64{h}, []byte{0})
+	} else {
+		body = protocol.LevelChunkRequestBody(cx, cz, limit, append(biomes, 0))
+	}
+	if err := s.send(protocol.PacketLevelChunk, body); err != nil {
 		return err
 	}
 	s.sentChunks[key] = true
@@ -132,21 +144,11 @@ func (s *Session) sendChunkSubChunks(cx, cz int32) error {
 func (s *Session) playWorld() error {
 	s.announcePresence()
 	defer s.broadcastDeparture()
-	// 玩家真正进入世界之后，按视距把出生点周围铺满。先前在 enterWorld 里抢跑下发的
-	// 那批区块客户端还没进入可接收状态，留着会在出生点附近留下成片的洞。
+	// 玩家真正进入世界之后，按视距由近及远"滴灌"补发区块（每个输入包最多 4 列，对照
+	// dragonfly 每 tick 4 列）。不再一次性爆发下整片视距：真机实证一次灌几百列时客户端
+	// 会长时间停在"区块仍在加载"，并出现成片/成条的缺口。
 	spawn := s.world.Spawn()
-	scx, scz := spawn[0]>>4, spawn[2]>>4
-	s.lastCenter = [2]int32{scx, scz}
-	for i := 0; i < 24; i++ {
-		before := len(s.sentChunks)
-		if err := s.streamChunks(scx, scz, spawn); err != nil {
-			return fmt.Errorf("进世界后铺区块: %w", err)
-		}
-		if len(s.sentChunks) == before {
-			break
-		}
-	}
-	s.logf("%s 进世界后已铺 %d 个区块（视距 %d）", s.remote, len(s.sentChunks), s.viewRadius)
+	s.lastCenter = [2]int32{spawn[0] >> 4, spawn[2] >> 4}
 	// 飞行切换后的短时 y 坐标跟踪：用于定位“取消飞行仍缓慢上升”。
 	var traceYUntil time.Time
 

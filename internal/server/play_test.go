@@ -94,7 +94,7 @@ func TestStreamChunksBudgetAndCircle(t *testing.T) {
 	if after := countPackets(t, rec, protocol.PacketNetworkChunkPublisherUpdate); after != before {
 		t.Fatalf("方块坐标未变时不应重复发布范围更新（%d→%d）", before, after)
 	}
-	// 圆外区块 (4,4)：dx²+dz²=32 > r²=16（视距 2 + 外圈 2 环），连发多 tick 也不应出现。
+	// 圆外区块 (4,4)：dx²+dz²=32 > r²=4（视距 2，对照 dragonfly 只铺到协商视距），连发多 tick 也不应出现。
 	for i := 0; i < 10; i++ {
 		if err := s.streamChunks(0, 0, [3]int32{0, 6, 0}); err != nil {
 			t.Fatal(err)
@@ -103,8 +103,11 @@ func TestStreamChunksBudgetAndCircle(t *testing.T) {
 	if s.sentChunks[[2]int32{4, 4}] {
 		t.Fatal("圆外区块 (4,4) 不应被补发")
 	}
-	if !s.sentChunks[[2]int32{2, 2}] || !s.sentChunks[[2]int32{4, 0}] {
-		t.Fatal("圆内区块 (2,2)/(4,0) 应被补发")
+	if !s.sentChunks[[2]int32{1, 1}] || !s.sentChunks[[2]int32{2, 0}] || !s.sentChunks[[2]int32{0, 2}] {
+		t.Fatal("圆内区块 (1,1)/(2,0)/(0,2) 应被补发")
+	}
+	if s.sentChunks[[2]int32{2, 2}] {
+		t.Fatal("dx²+dz²=8 > r²=4 的 (2,2) 不应被补发")
 	}
 }
 

@@ -206,6 +206,26 @@ func LevelChunkRequestBody(x, z, limit int32, payload []byte) []byte {
 	return append(b, 0) // ClientBiomeUpdate
 }
 
+// LevelChunkBodyBlob 生成 dragonfly sendBlobHashes 的 LevelChunk 负载：SubChunkCount=0、
+// SubChunkLimit=最高填充子区块计数、CacheEnabled=true、BlobHashes=[群系哈希]、
+// RawPayload=[0]（仅边界方块计数占位）。客户端据此回报 ClientCacheBlobStatus 并发
+// SubChunkRequest 索取子区块。
+func LevelChunkBodyBlob(x, z, limit int32, hashes []uint64, payload []byte) []byte {
+	b := putZ32(nil, x)
+	b = putZ32(b, z)
+	b = putZ32(b, 0)    // Dimension
+	b = putUvar32(b, 0) // SubChunkCount: 0
+	b = append(b, 1)    // SubChunkLimit 可选：存在
+	b = putZ32(b, limit)
+	b = append(b, 1) // CacheEnabled: 是
+	b = wire.PutUint32(b, uint32(len(hashes)))
+	for _, h := range hashes {
+		b = binary.LittleEndian.AppendUint64(b, h)
+	}
+	b = wire.PutBytes(b, payload)
+	return append(b, 0) // ClientBiomeUpdate
+}
+
 // ChunkPublisherBody 生成 NetworkChunkPublisherUpdate 负载。
 func ChunkPublisherBody(pos [3]int32, radius uint32) []byte {
 	b := putBlockPos(nil, pos)

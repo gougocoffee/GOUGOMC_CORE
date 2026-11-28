@@ -132,16 +132,12 @@ func (s *Session) enterWorld() error {
 			if err := s.send(protocol.PacketSetActorData, protocol.SetActorDataBody(1, s.Identity.DisplayName, s.gameMode != protocol.GameModeSpectator)); err != nil {
 				return fmt.Errorf("进世界: 发送玩家元数据: %w", err)
 			}
-			scx, scz := spawn[0]>>4, spawn[2]>>4
-			for dx := int32(-1); dx <= 1; dx++ {
-				for dz := int32(-1); dz <= 1; dz++ {
-					if err := s.sendChunk(scx+dx, scz+dz); err != nil {
-						return fmt.Errorf("进世界: 发送区块 %d,%d: %w", scx+dx, scz+dz, err)
-					}
-				}
-			}
-			s.lastCenter = [2]int32{scx, scz}
-			s.logf("%s 已下发出生点周围 9 个区块，视距 %d", s.remote, radius)
+			// 这里刻意不下发任何区块：客户端此刻还停在"生成世界"加载屏，收到的区块
+			// 只会在本地建一条"已有记录"，等真正进世界后同一区块再发一次会被当作
+			// 重复包跳过、网格永远不建，出生点周围就成了永久空洞。区块统一等
+			// SetLocalPlayerAsInitialised 之后由 playWorld 由近及远滴灌。
+			s.lastCenter = [2]int32{spawn[0] >> 4, spawn[2] >> 4}
+			s.logf("%s 进世界流程完成，视距 %d，区块等初始化后再铺", s.remote, radius)
 		case protocol.PacketSetLocalPlayerAsInitialised:
 			s.logf("%s 进入世界（本地玩家已初始化）", s.remote)
 			// 客户端到这一刻才真正开始接收区块。清空"已下发"记录，让 playWorld
