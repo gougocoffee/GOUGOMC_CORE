@@ -1,18 +1,13 @@
 package server
 
 import (
-	"hash/fnv"
-
 	"gougomc/core/internal/protocol"
+	"gougomc/core/internal/world"
 )
 
-// hashBlob 计算 blob 哈希。客户端只把它当作键匹配，算法无需与参考实现一致，
-// 只需对相同数据确定即可（用标准库 FNV-1a）。
-func hashBlob(b []byte) uint64 {
-	h := fnv.New64a()
-	_, _ = h.Write(b)
-	return h.Sum64()
-}
+// hashBlob 计算 blob 哈希。客户端用 xxHash64 重算校验，必须用同算法（经与
+// dragonfly cespare/xxhash 逐向量对照一致）。
+func hashBlob(b []byte) uint64 { return world.XXHash64(b) }
 
 func (s *Session) trackBlob(hash uint64, data []byte) {
 	if s.blobs == nil {
