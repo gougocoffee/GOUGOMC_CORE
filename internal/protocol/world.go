@@ -163,15 +163,7 @@ func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, ge
 	b = append(b, 0)          // ServerJoinInformation: 不携带
 	b = wire.PutString(b, "") // ServerID
 	b = wire.PutString(b, "") // ScenarioID
-	b = wire.PutString(b, worldID)
-	b = wire.PutString(b, "") // OwnerID
-	b = append(b, 0)                   // ClientSideGeneration
-	b = append(b, 0)                   // UseBlockNetworkIDHashes
-	b = append(b, 0)                   // ServerAuthoritativeSound
-	b = append(b, 0)                   // ServerJoinInformation: 无
-	b = wire.PutString(b, "")          // ServerID（遥测用，对照 dragonfly 留空）
-	b = wire.PutString(b, "")          // ScenarioID
-	b = wire.PutString(b, "")          // WorldID：对照 dragonfly 留空（仅用于遥测）
+	b = wire.PutString(b, "") // WorldID：对照 dragonfly 留空（仅用于遥测）
 	_ = worldID
 	b = wire.PutString(b, "") // OwnerID
 	return b
