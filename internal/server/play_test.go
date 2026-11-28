@@ -149,14 +149,13 @@ func TestSetFlyingCreative(t *testing.T) {
 	if len(tr.writes) != 2 {
 		t.Fatalf("应回送 62/187 两包，实际 %d", len(tr.writes))
 	}
-	// 状态未变不再发包（避免飞行中每 tick 重发干扰移动）。
+	// 状态未变不再发包（守卫去重，避免飞行中每 tick 重发）。
 	if err := s.setFlying(true); err != nil {
 		t.Fatal(err)
 	}
 	if len(tr.writes) != 2 {
 		t.Fatalf("状态未变不应重复发包，实际 %d", len(tr.writes))
 	}
-	// 停飞回送不带飞行位的能力表。
 	if err := s.setFlying(false); err != nil {
 		t.Fatal(err)
 	}

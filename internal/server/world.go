@@ -53,7 +53,9 @@ func (s *Session) enterWorld() error {
 	if s.world.IsNew() {
 		generator = 2 // 平坦（新建世界）
 	}
-	eye := [3]float32{float32(spawn[0]) + 0.5, float32(spawn[1]), float32(spawn[2]) + 0.5}
+	// 出生眼高 = 脚底 + 1.62（对照 dragonfly PlayerPosition），少 1.62 会让客户端
+	// 持续上移修正相机高度（真机表现为取消飞行后缓慢上升）。
+	eye := [3]float32{float32(spawn[0]) + 0.5, float32(spawn[1]) + 1.62, float32(spawn[2]) + 0.5}
 	if err := s.send(protocol.PacketStartGame, protocol.StartGameBody(s.world.Name(), s.world.WorldID(), spawn, eye, generator)); err != nil {
 		return fmt.Errorf("进世界: 发送 StartGame: %w", err)
 	}

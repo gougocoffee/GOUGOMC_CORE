@@ -97,6 +97,9 @@ func (s *Session) playWorld() error {
 		if err != nil {
 			return err
 		}
+		if id != packetPlayerAuthInput {
+			s.logf("%s 包 id=%d len=%d", s.remote, id, len(body))
+		}
 		switch id {
 		case packetDisconnect:
 			return nil
@@ -272,9 +275,14 @@ func (s *Session) setFlying(flying bool) error {
 	if s.flying == flying {
 		return nil
 	}
+	// 仅状态变化时发包（对照 dragonfly StartFlying/StopFlying 守卫）。
+	if s.flying == flying {
+		return nil
+	}
 	s.flying = flying
 	s.logf("玩家飞行状态切换为 %v", s.flying)
-	// 对照 dragonfly SendGameMode：SetPlayerGameType + UpdateAbilities。
+	// 对照 dragonfly SendGameMode：SetPlayerGameType + UpdateAbilities，
+	// 客户端需服务端能力表确认才会真正进入/退出飞行。
 	if err := s.send(protocol.PacketSetPlayerGameType, protocol.SetPlayerGameTypeBody(s.gameMode)); err != nil {
 		return err
 	}
