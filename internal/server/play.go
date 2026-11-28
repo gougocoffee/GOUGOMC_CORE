@@ -11,6 +11,13 @@ import (
 	"gougomc/core/internal/world"
 )
 
+// useBlobCache 决定是否走客户端 blob 缓存（dragonfly 的 sendBlobHashes 路径）。
+// 关掉时走 dragonfly 的经典路径 sendNetworkChunk：LevelChunk 只带群系、CacheEnabled=false，
+// 子区块应答把负载整段内联进 SubChunkEntry，完全不依赖客户端的持久缓存。
+// 真机上开着缓存时，客户端对每个哈希都回"已持有"（缺失=0），但地面只在极小一片渲染；
+// 内联路径每次都把方块数据实打实送一遍，用于排除"缓存里的旧负载没被应用"。
+const useBlobCache = false
+
 // packetPlayerAuthInput 是客户端每 tick 上报的移动/输入包。
 const packetPlayerAuthInput = 144
 
@@ -40,7 +47,7 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	if limit <= 0 {
 		limit = 1
 	}
-	if s.clientCache {
+	if useBlobCache && s.clientCache {
 		biomes := s.world.BiomePayload(cx, cz)
 		h := hashBlob(biomes)
 		s.trackBlob(h, biomes)
@@ -81,11 +88,11 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 			entries = append(entries, protocol.SubChunkEntry{Offset: off, Result: protocol.SubChunkResultIndexOutOfBounds})
 			continue
 		}
-		entries = append(entries, s.buildSubChunkEntry(cx, cz, ind, off, s.clientCache))
+		entries = append(entries, s.buildSubChunkEntry(cx, cz, ind, off, useBlobCache && s.clientCache))
 	}
 	s.logf("%s SubChunk 应答 中心=%v 条目=%d", s.remote, req.Center, len(entries))
 	// 缓存模式跟随客户端 ClientCacheStatus：开缓存时带 BlobHash（dragonfly 同款），否则内联。
-	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(req.Dimension, req.Center, s.clientCache, entries))
+	return s.send(protocol.PacketSubChunk, protocol.SubChunkBody(req.Dimension, req.Center, useBlobCache && s.clientCache, entries))
 }
 
 // buildSubChunkEntry 构建一个子区块响应条目（useCache 为 true 时带 BlobHash，否则内联负载）。
