@@ -74,17 +74,25 @@ func TestStreamChunksBudgetAndCircle(t *testing.T) {
 	if err := s.streamChunks(0, 0, [3]int32{0, 6, 0}); err != nil {
 		t.Fatal(err)
 	}
+	// 首次调用会补发发布范围（对照 dragonfly 每跨一个方块就重发）。
+	if !s.lastPublishValid() {
+		t.Fatal("首次调用应发送发布范围更新")
+	}
 	if len(s.sentChunks) != chunksPerTick {
 		t.Fatalf("首 tick 补发 %d 个区块，期望限流 %d", len(s.sentChunks), chunksPerTick)
 	}
 	if !s.sentChunks[[2]int32{0, 0}] {
 		t.Fatal("应优先补发玩家所在区块 (0,0)")
 	}
-	// 中心未变，不应更新发布范围。
-	for _, id := range rec.packetIDs(t) {
-		if id == protocol.PacketNetworkChunkPublisherUpdate {
-			t.Fatal("中心区块未变时不应发送发布范围更新")
+	// 方块坐标没变，就不再补发发布范围。
+	before := countPackets(t, rec, protocol.PacketNetworkChunkPublisherUpdate)
+	for i := 0; i < 3; i++ {
+		if err := s.streamChunks(0, 0, [3]int32{0, 6, 0}); err != nil {
+			t.Fatal(err)
 		}
+	}
+	if after := countPackets(t, rec, protocol.PacketNetworkChunkPublisherUpdate); after != before {
+		t.Fatalf("方块坐标未变时不应重复发布范围更新（%d→%d）", before, after)
 	}
 	// 圆外区块 (4,4)：dx²+dz²=32 > r²=16（视距 2 + 外圈 2 环），连发多 tick 也不应出现。
 	for i := 0; i < 10; i++ {
@@ -240,4 +248,19 @@ func TestParseChunkRadiusZigzag(t *testing.T) {
 	if b := wire.PutZigzag32(nil, 5); len(b) != 1 || b[0] != 0x0A {
 		t.Fatalf("PutZigzag32(5) = % x，期望 0a", b)
 	}
+}
+
+// lastPublishValid 判断发布范围是否已初始化（对照 dragonfly 每方块重发）。
+func (s *Session) lastPublishValid() bool { return s.lastPublish != [3]int32{} }
+
+// countPackets 统计某类包出现次数。
+func countPackets(t *testing.T, rec *recTransport, want uint32) int {
+	t.Helper()
+	n := 0
+	for _, id := range rec.packetIDs(t) {
+		if id == want {
+			n++
+		}
+	}
+	return n
 }

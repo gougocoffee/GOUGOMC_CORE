@@ -129,8 +129,9 @@ func NewFlatChunk() *Chunk {
 	}
 	c.Sub[0] = &SubChunk{Layers: []*Storage{s}}
 	for i := range c.Biome {
-		// 与 dragonfly 默认一致用群系 0，确保超平坦网络字节与参考服逐字节相同。
-		c.Biome[i] = UniformStorage(0)
+		// 群系必须是 plains（vanilla 数值 1）：0 是 ocean，客户端会套海洋雾，
+		// 地面在几格外被吞成天空色（真机表现为"楔形虚空"）。
+		c.Biome[i] = UniformStorage(plainsBiomeID)
 	}
 	return c
 }

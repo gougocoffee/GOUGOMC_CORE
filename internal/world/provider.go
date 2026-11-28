@@ -191,14 +191,12 @@ func (p *Provider) loadChunk(cx, cz int32) *Chunk {
 	if !found {
 		flat := NewFlatChunk()
 		c.Sub = flat.Sub
-		if c.Biome[0] == nil {
-			c.Biome = flat.Biome
-		}
 	}
+	// 群系统一为 plains（vanilla 数值 1）。此前写入 0，而 0 在 vanilla 群系表里是
+	// ocean：客户端会据此套上海洋的 client_biome（水下色雾、短雾距），整片地面在
+	// 几格外就被雾吞成天空色，真机看起来就是"楔形虚空 + 远处一条薄草地"。
 	for i := range c.Biome {
-		if c.Biome[i] == nil {
-			c.Biome[i] = UniformStorage(plainsBiomeID)
-		}
+		c.Biome[i] = UniformStorage(plainsBiomeID)
 	}
 	return c
 }

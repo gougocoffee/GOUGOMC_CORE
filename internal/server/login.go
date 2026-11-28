@@ -75,6 +75,9 @@ type Session struct {
 	sentChunks map[[2]int32]bool
 	// lastCenter 是上次更新发布范围时玩家所在的区块坐标。
 	lastCenter [2]int32
+	// lastPublish 是上次区块发布范围中心（方块坐标）。对照 dragonfly：玩家每跨过
+	// 一个方块就重发 NetworkChunkPublisherUpdate，而不是等跨区块。
+	lastPublish [3]int32
 
 	// gameMode 是本地玩家的游戏模式（0 生存、1 创造、2 冒险、3 旁观）。
 	gameMode int32

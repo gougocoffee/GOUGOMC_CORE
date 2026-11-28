@@ -85,8 +85,8 @@ func TestDiskRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < SubChunkCount; i++ {
-		if gotB[i].At(0, 0, 0) != 0 { // 超平坦群系与 dragonfly 一致用 0
-			t.Fatalf("群系 %d 往返错误", i)
+		if gotB[i].At(0, 0, 0) != plainsBiomeID { // 超平坦群系统一 plains(1)
+			t.Fatalf("群系 %d 往返错误: %d", i, gotB[i].At(0, 0, 0))
 		}
 	}
 }
@@ -98,7 +98,32 @@ func TestNetworkPayloadShape(t *testing.T) {
 	if p[0] != 9 || p[1] != 1 || p[2] != 0xFC {
 		t.Fatalf("首子区块头 = %d,%d,%d", p[0], p[1], p[2])
 	}
-	if p[len(p)-1] != 0 {
-		t.Fatal("末尾边界方块计数应为 0")
+	// 负载末尾是最后一个群系存储（zigzag 单值 plains=1 → 0x02），边界方块计数由
+	// LevelChunk 组包时追加，不在本负载内。
+	if p[len(p)-1] != 0x02 {
+		t.Fatalf("末尾字节 = %#x，期望 0x02（zigzag plains）", p[len(p)-1])
+	}
+}
+
+// TestBiomePayloadIsPlains 锁住网络群系负载：24 个子区块群系存储，调色板条目必须是
+// plains(1)。写成 0 时客户端按 vanilla 表读成 ocean，整片地面被海洋雾吞掉。
+func TestBiomePayloadIsPlains(t *testing.T) {
+	c := NewFlatChunk()
+	b := c.BiomePayload()
+	for i := 0; i < SubChunkCount; i++ {
+		if len(b) < 2 {
+			t.Fatalf("群系负载在第 %d 个存储处截断", i)
+		}
+		if b[0] != 0x01 {
+			t.Fatalf("第 %d 个群系存储头 = %#x，期望 0x01（0 位宽 + 网络位）", i, b[0])
+		}
+		// 网络调色板值走 zigzag varint32（与 protocol.WriteVarint32 一致），plains=1 → 0x02。
+		if b[1] != 0x02 {
+			t.Fatalf("第 %d 个群系 zigzag = %#x，期望 0x02（plains=1）", i, b[1])
+		}
+		b = b[2:]
+	}
+	if len(b) != 0 {
+		t.Fatalf("群系负载尾部多出 %d 字节", len(b))
 	}
 }

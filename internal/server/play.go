@@ -446,10 +446,15 @@ func chunkCoord(v float32) int32 {
 // streamChunks 以玩家所在区块为中心，按视距由近及远补发未发送的区块；
 // 玩家跨区块时更新 NetworkChunkPublisherUpdate 的发布中心。
 func (s *Session) streamChunks(cx, cz int32, blockPos [3]int32) error {
-	if cx != s.lastCenter[0] || cz != s.lastCenter[1] {
+	// 对照 dragonfly sendChunks：只要玩家方块坐标变了就重发发布范围（dragonfly 命中
+	// 条件是 int32(pos)<<4 变化，等价于跨过一个方块），而不是等跨区块才发。
+	if blockPos != s.lastPublish {
 		if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(blockPos, s.viewRadius<<4)); err != nil {
 			return fmt.Errorf("更新区块发布范围: %w", err)
 		}
+		s.lastPublish = blockPos
+	}
+	if cx != s.lastCenter[0] || cz != s.lastCenter[1] {
 		s.logf("%s 移动到区块 %d,%d，已下发 %d 个区块", s.remote, cx, cz, len(s.sentChunks))
 		s.lastCenter = [2]int32{cx, cz}
 	}
