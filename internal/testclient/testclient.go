@@ -91,6 +91,7 @@ type Client struct {
 	Time      *int32            // 最近一次 SetTime 值
 	LastText  string            // 最近一次 Text 消息
 	Health    *float32          // 最近一次血量属性值
+	Drops     int               // 收到的 AddItemActor 数
 	stop      chan struct{}
 }
 
@@ -281,6 +282,8 @@ func (c *Client) StartReader() {
 					v := math.Float32frombits(binary.LittleEndian.Uint32(body[n+4+8 : n+4+12]))
 					c.Health = &v
 				}
+			case protocol.PacketAddItemActor:
+				c.Drops++
 			}
 			c.mu.Unlock()
 		}
@@ -353,6 +356,43 @@ func (c *Client) HealthVal() *float32 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.Health
+}
+
+// DropsCount 返回收到的掉落物数。
+func (c *Client) DropsCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Drops
+}
+
+// BreakBlock 发送 UseItem 破坏方块交易（InventoryTransaction 30）。
+func (c *Client) BreakBlock(pos [3]int32, rid uint32) error {
+	b := appendZ32(nil, 0)  // LegacyRequestID
+	b = append(b, 0)        // hasLegacySetItemSlots=false
+	b = appendUvarint(b, 2) // txType=UseItem
+	b = appendUvarint(b, 0) // actions=0
+	b = appendZ32(b, 2)     // ActionType=BreakBlock
+	b = append(b, 0)        // TriggerType
+	for _, v := range pos {
+		b = appendZ32(b, v)
+	}
+	b = append(b, 0)                   // BlockFace
+	b = appendZ32(b, 0)                // HotBarSlot
+	b = append(b, 0)                   // Hand
+	b = append(b, 0, 0)                // held int16 networkID=0
+	b = append(b, 0, 0)                // count=0
+	b = appendUvarint(b, 0)            // metadata
+	b = append(b, 0)                   // hasStack=false
+	b = appendUvarint(b, 0)            // blockRuntime
+	b = appendUvarint(b, 0)            // userdata len0
+	b = append(b, make([]byte, 24)...) // Position+ClickedPosition
+	b = appendUvarint(b, uint64(rid))  // BlockRuntimeID
+	b = append(b, 0, 0)                // prediction+cooldown
+	return c.send(protocol.PacketInventoryTransaction, b)
+}
+
+func appendZ32(b []byte, v int32) []byte {
+	return appendUvarint(b, uint64((v<<1)^(v>>31)))
 }
 
 // CmdStats 返回传送/时间快照。

@@ -181,6 +181,28 @@ func TestFakeClientFallDamage(t *testing.T) {
 	t.Fatalf("摔落未扣血, health=%v", c.HealthVal())
 }
 
+// TestFakeClientBlockDrop  生存挖泥土应生成掉落物 AddItemActor。
+func TestFakeClientBlockDrop(t *testing.T) {
+	c, wp := runSession(t, false, 4)
+	defer c.Stop()
+	_ = c.Command("/gamemode 0")
+	time.Sleep(200 * time.Millisecond)
+	pos := [3]int32{0, -62, 0}
+	rid := wp.Block(pos[0], pos[1], pos[2])
+	if rid == 0 {
+		t.Fatal("测试位置不是方块")
+	}
+	_ = c.BreakBlock(pos, rid)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if c.DropsCount() > 0 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("挖块未生成掉落物")
+}
+
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)

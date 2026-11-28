@@ -41,6 +41,9 @@ func (s *Session) handleInventoryTransaction(body []byte) error {
 			return err
 		}
 		worldHub.broadcastExcept(s, protocol.PacketUpdateBlock, protocol.UpdateBlockBody(pos, air))
+		if s.gameMode == protocol.GameModeSurvival || s.gameMode == protocol.GameModeAdventure {
+			s.spawnDrop(pos, cur)
+		}
 		return nil
 
 	case protocol.UseItemActionClickBlock:
@@ -60,4 +63,33 @@ func (s *Session) handleInventoryTransaction(body []byte) error {
 		return nil
 	}
 	return nil
+}
+
+// spawnDrop 生存/冒险挖块时生成掉落物实体（AddItemActor），并广播给其他会话。
+// 方块→掉落物对照 vanilla：石头→圆石、草方块→泥土，其余掉自身；基岩不掉落。
+func (s *Session) spawnDrop(pos [3]int32, rid uint32) {
+	st, ok := block.RuntimeIDToState(rid)
+	if !ok {
+		return
+	}
+	drop := st.Name
+	switch st.Name {
+	case "minecraft:stone":
+		drop = "minecraft:cobblestone"
+	case "minecraft:grass_block":
+		drop = "minecraft:dirt"
+	case "minecraft:bedrock":
+		return
+	}
+	id, ok := protocol.ItemNetworkID(drop)
+	if !ok {
+		return
+	}
+	s.nextEntity++
+	ent := s.nextEntity
+	p := [3]float32{float32(pos[0]) + 0.5, float32(pos[1]) + 0.25, float32(pos[2]) + 0.5}
+	body := protocol.AddItemActorBody(int64(ent), ent, id, p, [3]float32{0, 0.1, 0})
+	_ = s.send(protocol.PacketAddItemActor, body)
+	worldHub.broadcastExcept(s, protocol.PacketAddItemActor, body)
+	s.logf("%s 掉落物 %s (id=%d) @(%d,%d,%d)", s.remote, drop, id, pos[0], pos[1], pos[2])
 }

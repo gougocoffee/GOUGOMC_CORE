@@ -87,6 +87,9 @@ type Session struct {
 	fallDist  float32
 	haveLastY bool
 
+	// nextEntity 是掉落物等实体的 runtimeID 分配器。
+	nextEntity uint64
+
 	// world 是共享的世界提供器，负责区块加载/生成与方块持久化。
 	world *world.Provider
 
