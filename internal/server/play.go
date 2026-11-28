@@ -132,6 +132,21 @@ func (s *Session) sendChunkSubChunks(cx, cz int32) error {
 func (s *Session) playWorld() error {
 	s.announcePresence()
 	defer s.broadcastDeparture()
+	// 玩家真正进入世界之后，按视距把出生点周围铺满。先前在 enterWorld 里抢跑下发的
+	// 那批区块客户端还没进入可接收状态，留着会在出生点附近留下成片的洞。
+	spawn := s.world.Spawn()
+	scx, scz := spawn[0]>>4, spawn[2]>>4
+	s.lastCenter = [2]int32{scx, scz}
+	for i := 0; i < 24; i++ {
+		before := len(s.sentChunks)
+		if err := s.streamChunks(scx, scz, spawn); err != nil {
+			return fmt.Errorf("进世界后铺区块: %w", err)
+		}
+		if len(s.sentChunks) == before {
+			break
+		}
+	}
+	s.logf("%s 进世界后已铺 %d 个区块（视距 %d）", s.remote, len(s.sentChunks), s.viewRadius)
 	// 飞行切换后的短时 y 坐标跟踪：用于定位“取消飞行仍缓慢上升”。
 	var traceYUntil time.Time
 

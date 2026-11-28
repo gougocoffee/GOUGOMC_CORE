@@ -144,6 +144,9 @@ func (s *Session) enterWorld() error {
 			s.logf("%s 已下发出生点周围 9 个区块，视距 %d", s.remote, radius)
 		case protocol.PacketSetLocalPlayerAsInitialised:
 			s.logf("%s 进入世界（本地玩家已初始化）", s.remote)
+			// 客户端到这一刻才真正开始接收区块。清空"已下发"记录，让 playWorld
+			// 立刻按视距重新铺一遍，避免出生点那 3×3 因抢跑而永久留洞。
+			s.sentChunks = map[[2]int32]bool{}
 			return nil
 		case protocol.PacketClientCacheStatus:
 			s.handleClientCacheStatus(body)
