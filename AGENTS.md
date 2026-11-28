@@ -10,8 +10,9 @@
 - 仓库：`/Users/gouxiaodou/Desktop/GOUGOMC_CORE`，module 名 `gougomc/core`（tmpdump 等临时程序 import 用 `gougomc/core/internal/...`）。
 
 ## 1. 当前状态（0.13.0）
-- 提交链：`123c990`(进世界0.8)→`f0694ce`(流式0.9)→`3f573a1`(游戏模式0.10)→`e9b340f`(世界状态0.11)→`bf7066b`(移除PlayerList)→`96dd3e3`(超平坦0.12)→`d36308e`(完整注册表0.13)。
+- 提交链：`123c990`(进世界0.8)→`f0694ce`(流式0.9)→`3f573a1`(游戏模式0.10)→`e9b340f`(世界状态0.11)→`bf7066b`(移除PlayerList)→`96dd3e3`(超平坦0.12)→`d36308e`(完整注册表0.13)→`630c74b`(文档)→`a1649e4`(LevelDB阶段1)→`b70319e`(SSTable阶段2)→`86c7329`(DB引擎阶段3-5)。
 - 真机已验证：NetherNet 进世界、行走、流式区块、创造飞行、`/gamemode` 四模式、超平坦、创造背包全物品。
+- **自研 LevelDB 已对真实 BDS 存档验证可读**（78209 键），见 §8。
 - 运行二进制 `bin/gougomc-core`，日志 `/tmp/gougomc-core.log`（重启前先 `cp` 另存 realphoneN.log）。
 
 ## 2. 环境与命令（macOS，BSD）
@@ -51,5 +52,13 @@ PlayStatus：0登录成功 1客户端旧 2服务端旧 3PlayerSpawn（**3 必须
 pkill、tcpdump、后台化重建链、Go锁重入、等客户端回退UDP RakNet、BlueStacks NAT UDP（RakNet19133不可达/NetherNet TCP可达）、adb root、读crash dmp。
 
 ## 7. 看板与待办
-已完成#1-#14、#16、#17。待办：#15 PlayerList皮肤兼容；方块挖/放服务器权威；BDS/LevelDB世界存储（dragonfly mcdb 用 goleveldb 第三方，标准库约束下需自写或放宽）；令牌签发方校验；实体/容器/表单；CORDPE 跨服代理（独立项目）。
-dragonfly 存档=BDS/vanilla LevelDB 格式（mcdb/keys.go 键位、level.dat、子chunk版本1/8/9），可互读。
+已完成#1-#14、#16、#17、#18(自研LevelDB引擎)。待办：#15 PlayerList皮肤兼容；#19 方块挖/放服务器权威；#20 背包/容器权威；#21 世界加载/持久化接入自研LevelDB；令牌签发方校验；实体/AI/红石/维度（见 README 分组路线图）；CORDPE 跨服代理（独立项目）。
+
+## 8. 自研 LevelDB（internal/world/leveldb，标准库）
+- 目标：读/写 BDS/vanilla 世界存档，替代 dragonfly 的第三方 goleveldb。
+- 已实现：varint32/64、CRC32c 掩码、raw-snappy 解压、32KB WAL 记录读取(full/first/middle/last)、SSTable 读/写(前缀压缩+restart+index+footer magic 0xdb4775248b80fb57)、VersionEdit/MANIFEST(含tag5/tag9)/CURRENT、DB Open/Put/Get/Close/Iterate、memtable 刷写。
+- **块压缩类型**：0=none 1=snappy 2=zlib 4=Mojang raw-deflate（compress/flate）。真实 BDS 用 4。
+- internalKey=user_key+8B LE(seq<<8|type)，type1=value 0=del。
+- 真实样本：`/Users/gouxiaodou/Downloads/_2026-11-27@21-06-49`（db/ 000017/18.ldb+MANIFEST-000020）；副本 `/tmp/bds-real`。读出78209键、~local_player 731B。BlueStacks 无root读不了客户端存档（Structure needs cleaning）。
+- 子区块键：x int32LE+z int32LE+dim byte+'/'(0x2f)+idx；版本','(0x2c)；finalisation'+'(0x2b)；'~local_player'。
+- 下一步(#21)：读 level.dat NBT、解码子区块(版本1/8/9)为调色板供 LevelChunk、挖放写回持久化。
