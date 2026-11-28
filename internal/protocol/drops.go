@@ -5,6 +5,15 @@ import "encoding/binary"
 // PacketAddItemActor 是掉落物实体包。
 const PacketAddItemActor = 15
 
+// PacketTakeItemActor 是拾取掉落物包（物品实体飞向拾取者）。
+const PacketTakeItemActor = 17
+
+// TakeItemActorBody 生成拾取负载：varuint64 物品runtimeID + varuint64 拾取者runtimeID。
+func TakeItemActorBody(itemRuntimeID, takerRuntimeID uint64) []byte {
+	b := putUvar64(nil, itemRuntimeID)
+	return putUvar64(b, takerRuntimeID)
+}
+
 // ItemNetworkID 从固化的 vanilla 物品注册表按名查找网络 ID。
 // 注册表条目布局：varuint32 名长 + 名 + int16 LE RuntimeID + …，故按「长度前缀+名」
 // 精确匹配后读紧随的 int16，避免误匹配前缀同名物品。

@@ -8,9 +8,38 @@ type hub struct {
 	mu     sync.Mutex
 	m      map[*Session]bool
 	nextID uint64
+	drops  map[uint64]dropEntry
 }
 
-var worldHub = &hub{m: map[*Session]bool{}, nextID: 1}
+// dropEntry 是世界里一个待拾取的掉落物。
+type dropEntry struct {
+	pos    [3]float32
+	itemID int16
+}
+
+var worldHub = &hub{m: map[*Session]bool{}, nextID: 1, drops: map[uint64]dropEntry{}}
+
+// addDrop 登记一个掉落物实体。
+func (h *hub) addDrop(id uint64, pos [3]float32, itemID int16) {
+	h.mu.Lock()
+	h.drops[id] = dropEntry{pos: pos, itemID: itemID}
+	h.mu.Unlock()
+}
+
+// pickupNear 移除并返回距离 pos 小于 r 的掉落物 runtimeID（拾取判定）。
+func (h *hub) pickupNear(pos [3]float32, r float32) []uint64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []uint64
+	for id, d := range h.drops {
+		dx, dy, dz := d.pos[0]-pos[0], d.pos[1]-pos[1], d.pos[2]-pos[2]
+		if dx*dx+dy*dy+dz*dz < r*r {
+			out = append(out, id)
+			delete(h.drops, id)
+		}
+	}
+	return out
+}
 
 func (h *hub) add(s *Session) {
 	h.mu.Lock()

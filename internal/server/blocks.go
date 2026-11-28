@@ -91,5 +91,18 @@ func (s *Session) spawnDrop(pos [3]int32, rid uint32) {
 	body := protocol.AddItemActorBody(int64(ent), ent, id, p, [3]float32{0, 0.1, 0})
 	_ = s.send(protocol.PacketAddItemActor, body)
 	worldHub.broadcastExcept(s, protocol.PacketAddItemActor, body)
+	worldHub.addDrop(ent, p, id)
 	s.logf("%s 掉落物 %s (id=%d) @(%d,%d,%d)", s.remote, drop, id, pos[0], pos[1], pos[2])
+}
+
+// tryPickup 拾取玩家附近的掉落物：广播 TakeItemActor(17)+RemoveActor(14)，完成挖→掉→捡闭环。
+func (s *Session) tryPickup(pos [3]float32) {
+	for _, id := range worldHub.pickupNear(pos, 2.0) {
+		take := protocol.TakeItemActorBody(id, s.worldPlayerID)
+		_ = s.send(protocol.PacketTakeItemActor, take)
+		worldHub.broadcastExcept(s, protocol.PacketTakeItemActor, take)
+		rem := protocol.RemoveActorBody(id)
+		_ = s.send(protocol.PacketRemoveActor, rem)
+		worldHub.broadcastExcept(s, protocol.PacketRemoveActor, rem)
+	}
 }

@@ -95,6 +95,7 @@ type Client struct {
 	PlayersAdded   int               // 收到的 AddPlayer(12) 数
 	PlayersRemoved int               // 收到的 RemoveActor(14) 数
 	PlayerListAdds int               // 收到的 PlayerList(63) 数
+	Takes          int               // 收到的 TakeItemActor(17) 数
 	stop           chan struct{}
 }
 
@@ -293,10 +294,19 @@ func (c *Client) StartReader() {
 				c.PlayersRemoved++
 			case protocol.PacketPlayerList:
 				c.PlayerListAdds++
+			case protocol.PacketTakeItemActor:
+				c.Takes++
 			}
 			c.mu.Unlock()
 		}
 	}()
+}
+
+// TakeCount 返回收到的 TakeItemActor(17) 数（拾取）。
+func (c *Client) TakeCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.Takes
 }
 
 // MoveSeen 返回是否收到过 MovePlayer(19)。

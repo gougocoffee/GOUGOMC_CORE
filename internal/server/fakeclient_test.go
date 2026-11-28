@@ -258,6 +258,38 @@ func TestFakeClientBlockDrop(t *testing.T) {
 	t.Fatalf("挖块未生成掉落物")
 }
 
+// TestFakeClientBlockPickup  挖块生成掉落物后，走到掉落物位置应触发拾取 TakeItemActor。
+func TestFakeClientBlockPickup(t *testing.T) {
+	c, wp := runSession(t, false, 4)
+	defer c.Stop()
+	_ = c.Command("/gamemode 0")
+	time.Sleep(200 * time.Millisecond)
+	pos := [3]int32{0, -62, 0}
+	rid := wp.Block(pos[0], pos[1], pos[2])
+	if rid == 0 {
+		t.Fatal("测试位置不是方块")
+	}
+	_ = c.BreakBlock(pos, rid)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && c.DropsCount() == 0 {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if c.DropsCount() == 0 {
+		t.Fatal("挖块未生成掉落物")
+	}
+	// 走到掉落物中心（方块中心 +0.5，掉落物 y=方块+0.25）。
+	dropPos := [3]float32{float32(pos[0]) + 0.5, float32(pos[1]) + 0.25, float32(pos[2]) + 0.5}
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = c.AuthInput(dropPos)
+		if c.TakeCount() > 0 {
+			return
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	t.Fatalf("走到掉落物未触发拾取, takes=%d", c.TakeCount())
+}
+
 func waitFlying(t *testing.T, c *testclient.Client, want bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
