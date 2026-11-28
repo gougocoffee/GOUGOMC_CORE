@@ -76,12 +76,23 @@ func (s *Session) enterWorld() error {
 			if err != nil {
 				return fmt.Errorf("进世界: 读视距请求: %w", err)
 			}
-			if err := s.send(protocol.PacketChunkRadiusUpdated, wire.PutZigzag32(nil, int32(radius))); err != nil {
+			// 真机实测：客户端按自己的滑块只请求 5 格，服务端就只铺 5 格（80 格方块），
+			// 于是视界尽头会出现"几何覆盖边界"和雾气边界对不上的大块天空，看着就是区块
+			// 缺了一大片。这里给个下限 12 格：ChunkRadiusUpdated 回大于请求值时客户端
+			// 会照这个值扩渲染距离，几何覆盖就能盖住雾。上限 16 防止铺得太狠。
+			granted := radius
+			if granted < 12 {
+				granted = 12
+			}
+			if granted > 16 {
+				granted = 16
+			}
+			if err := s.send(protocol.PacketChunkRadiusUpdated, wire.PutZigzag32(nil, int32(granted))); err != nil {
 				return fmt.Errorf("进世界: 发送视距: %w", err)
 			}
-			s.viewRadius = radius
+			s.viewRadius = granted
 			s.sentChunks = map[[2]int32]bool{}
-			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(spawn, uint32(radius)<<4)); err != nil {
+			if err := s.send(protocol.PacketNetworkChunkPublisherUpdate, protocol.ChunkPublisherBody(spawn, granted<<4)); err != nil {
 				return fmt.Errorf("进世界: 发送区块发布范围: %w", err)
 			}
 			// 出生状态必须在区块之前发出：客户端收到它才肯完成本地玩家初始化，
