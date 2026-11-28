@@ -138,7 +138,7 @@ func StartGameBody(worldName, worldID string, spawn [3]int32, eye [3]float32, ge
 	b = append(b, 0)                                              // ServerAuthoritativeBlockBreaking
 	b = putI64(b, 0)                                              // Time
 	b = putZ32(b, 0)                                              // EnchantmentSeed
-	b = append(b, dataDrivenBlocksBody()...) // Blocks: 数据驱动方块（客户端建表必需）
+	b = append(b, dataDrivenBlocksBody()...)                      // Blocks: 数据驱动方块（客户端建表必需）
 	b = wire.PutString(b, "515bdb57-283b-3ef0-baa4-b6951e83398e") // MultiPlayerCorrelationID
 	b = append(b, 1)                                              // ServerAuthoritativeInventory
 	b = wire.PutString(b, CurrentVersion)
@@ -258,6 +258,7 @@ const (
 	PacketUpdatePlayerGameType = 151
 	PacketRequestAbility       = 184
 	PacketUpdateAbilities      = 187
+	PacketCommandRequest       = 77
 )
 
 // RequestAbility 用索引枚举（Flying=9），UpdateAbilities 用位掩码（见 AbilityFlying）。

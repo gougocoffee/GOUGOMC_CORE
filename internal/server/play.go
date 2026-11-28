@@ -132,6 +132,10 @@ func (s *Session) playWorld() error {
 			if err := s.handleText(body); err != nil {
 				return err
 			}
+		case protocol.PacketCommandRequest:
+			if err := s.handleCommandRequest(body); err != nil {
+				return err
+			}
 		case protocol.PacketInventoryTransaction:
 			if err := s.handleInventoryTransaction(body); err != nil {
 				return err
@@ -153,6 +157,7 @@ func (s *Session) playWorld() error {
 // handleText 处理客户端聊天消息。以 / 开头的视为命令，分发到 handleCommand。
 func (s *Session) handleText(body []byte) error {
 	msg, ok := protocol.ParseChatMessage(body)
+	s.logf("%s 收到文本 ok=%v msg=%q", s.remote, ok, msg)
 	if !ok || msg == "" {
 		return nil
 	}
@@ -255,10 +260,18 @@ func (s *Session) setFlying(flying bool) error {
 	if s.gameMode == 3 && !flying {
 		return nil
 	}
-	// 即使状态未变也回送能力表：客户端双击切换飞行需要服务端确认才会真正落地/起飞。
+	// 即使状态未变也回送确认：客户端双击切换飞行需要服务端确认才会真正落地/起飞。
+	// 对照 dragonfly SendGameMode：SetPlayerGameType + UpdateAbilities 一起发，
+	// 确保客户端重新同步游戏模式与能力（只发能力表客户端可能不落地）。
 	s.flying = flying
 	s.logf("玩家飞行状态切换为 %v", s.flying)
-	return s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, s.flying))
+	if err := s.send(protocol.PacketSetPlayerGameType, protocol.SetPlayerGameTypeBody(s.gameMode)); err != nil {
+		return err
+	}
+	if err := s.send(protocol.PacketUpdateAbilities, protocol.UpdateAbilitiesBody(1, s.gameMode, s.flying)); err != nil {
+		return err
+	}
+	return s.send(protocol.PacketUpdatePlayerGameType, protocol.UpdatePlayerGameTypeBody(s.gameMode, 1, 0))
 }
 
 // inputFlags 解析 PlayerAuthInput 的输入标志稀疏列表（偏移 32 起：

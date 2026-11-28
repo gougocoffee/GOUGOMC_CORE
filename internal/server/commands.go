@@ -5,10 +5,27 @@ import (
 	"strings"
 
 	"gougomc/core/internal/protocol"
+	"gougomc/core/internal/wire"
 )
 
 // Version 是当前服务端版本。
 const Version = "0.14.0"
+
+// handleCommandRequest 处理 CommandRequest(77)：客户端把 "/" 开头的输入作为命令
+// 经此包下发（而非聊天 Text）。首字段为原始命令行字符串。
+func (s *Session) handleCommandRequest(body []byte) error {
+	line, _, err := wire.String(body)
+	if err != nil {
+		return nil
+	}
+	line = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/"))
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return nil
+	}
+	s.logf("%s 命令：%s", s.remote, line)
+	return s.handleCommand(fields)
+}
 
 // handleCommand 分发聊天指令（Nukkit 式）。fields 为去掉前导 / 后的分词。
 func (s *Session) handleCommand(fields []string) error {
