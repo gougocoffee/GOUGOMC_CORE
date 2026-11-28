@@ -104,9 +104,10 @@ func mustRID(name string) uint32 {
 
 // NewFlatChunk 生成一个超平坦区块：最底部子区块 [-64,-49) 为
 // 基岩(y0)/泥土(y1,y2)/草(y3)/空气(其余)，其余子区块全空气，群系全 plains。
+// 调色板 air 居首（与 dragonfly 网络字节一致，客户端约定首项为空气）。
 func NewFlatChunk() *Chunk {
 	c := &Chunk{}
-	palette := []uint32{flatRuntimeIDs.bedrock, flatRuntimeIDs.dirt, flatRuntimeIDs.grass, flatRuntimeIDs.air}
+	palette := []uint32{flatRuntimeIDs.air, flatRuntimeIDs.bedrock, flatRuntimeIDs.dirt, flatRuntimeIDs.grass}
 	s := &Storage{Palette: palette}
 	for x := 0; x < 16; x++ {
 		for z := 0; z < 16; z++ {
@@ -114,13 +115,13 @@ func NewFlatChunk() *Chunk {
 				var pi uint16
 				switch y {
 				case 0:
-					pi = 0
+					pi = 1 // 基岩
 				case 1, 2:
-					pi = 1
+					pi = 2 // 泥土
 				case 3:
-					pi = 2
+					pi = 3 // 草
 				default:
-					pi = 3
+					pi = 0 // 空气
 				}
 				s.Indices[blockIndex(x, y, z)] = pi
 			}
