@@ -30,7 +30,6 @@ func (s *Session) handleClientCacheBlobStatus(body []byte) error {
 	if !ok {
 		return nil
 	}
-	s.logf("%s BlobStatus 缺失=%d 命中=%d 待跟踪=%d", s.remote, len(miss), len(hit), len(s.blobs))
 	for _, h := range hit {
 		delete(s.blobs, h)
 	}

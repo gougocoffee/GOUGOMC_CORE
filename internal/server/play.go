@@ -30,7 +30,6 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	}
 	limit := s.world.HighestFilled(cx, cz)
 	biomes := s.world.BiomesPayload(cx, cz)
-	s.logf("%s sendChunk(%d,%d) 缓存=%v limit=%d", s.remote, cx, cz, s.clientCache, limit)
 	if s.clientCache {
 		h := hashBlob(biomes)
 		s.trackBlob(h, biomes)
@@ -53,7 +52,6 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 	if !ok {
 		return nil
 	}
-	s.logf("%s SubChunkRequest 中心=%v 偏移数=%d 缓存=%v", s.remote, req.Center, len(req.Offsets), s.clientCache)
 	entries := make([]protocol.SubChunkEntry, 0, len(req.Offsets))
 	for _, off := range req.Offsets {
 		cx := req.Center[0] + int32(off[0])

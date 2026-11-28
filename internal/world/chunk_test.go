@@ -85,7 +85,7 @@ func TestDiskRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := 0; i < SubChunkCount; i++ {
-		if gotB[i].At(0, 0, 0) != plainsBiomeID {
+		if gotB[i].At(0, 0, 0) != 0 { // 超平坦群系与 dragonfly 一致用 0
 			t.Fatalf("群系 %d 往返错误", i)
 		}
 	}
