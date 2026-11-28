@@ -19,9 +19,10 @@ const packetText = 9
 // chunksPerTick 限制每个输入包最多补发的区块数，避免一次性灌满可靠通道。
 const chunksPerTick = 8
 
-// sendChunk 下发一个区块的引导 LevelChunk。客户端启用 blob 缓存时走缓存路径
-// （SubChunkCount=0 + 群系 blob 哈希），否则内联群系。子区块数据随后由
-// handleSubChunkRequest 回 SubChunk(174)。这是 1.18.10+ 现代客户端的下发路径。
+// sendChunk 下发一个区块。客户端启用 blob 缓存时走缓存路径（SubChunkCount=0 +
+// 群系 blob 哈希，子区块经 SubChunkRequest 下发）；否则发全量内联 LevelChunk
+// （SubChunkCount=24 + 全部子区块 + 群系）。缓存关闭的客户端不发 SubChunkRequest，
+// 只认全量内联（真机日志实证）。
 func (s *Session) sendChunk(cx, cz int32) error {
 	key := [2]int32{cx, cz}
 	if s.sentChunks[key] {
@@ -29,6 +30,7 @@ func (s *Session) sendChunk(cx, cz int32) error {
 	}
 	limit := s.world.HighestFilled(cx, cz)
 	biomes := s.world.BiomesPayload(cx, cz)
+	s.logf("%s sendChunk(%d,%d) 缓存=%v limit=%d", s.remote, cx, cz, s.clientCache, limit)
 	if s.clientCache {
 		h := hashBlob(biomes)
 		s.trackBlob(h, biomes)
@@ -36,8 +38,7 @@ func (s *Session) sendChunk(cx, cz int32) error {
 			return err
 		}
 	} else {
-		payload := append(biomes, 0) // 群系 + 边界方块计数
-		if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkRequestBody(cx, cz, limit, payload)); err != nil {
+		if err := s.send(protocol.PacketLevelChunk, protocol.LevelChunkBody(cx, cz, world.SubChunkCount, s.world.NetworkPayload(cx, cz))); err != nil {
 			return err
 		}
 	}
@@ -52,6 +53,7 @@ func (s *Session) handleSubChunkRequest(body []byte) error {
 	if !ok {
 		return nil
 	}
+	s.logf("%s SubChunkRequest 中心=%v 偏移数=%d 缓存=%v", s.remote, req.Center, len(req.Offsets), s.clientCache)
 	entries := make([]protocol.SubChunkEntry, 0, len(req.Offsets))
 	for _, off := range req.Offsets {
 		cx := req.Center[0] + int32(off[0])
