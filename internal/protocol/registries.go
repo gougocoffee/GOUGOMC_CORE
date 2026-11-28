@@ -28,23 +28,17 @@ func ActorIdentifiersBody() []byte {
 	return append([]byte(nil), actorIdentifiersNBT...)
 }
 
-// ItemRegistryBody 生成空自定义物品表。
-func ItemRegistryBody() []byte { return wire.PutUint32(nil, 0) }
+// ItemRegistryBody 返回完整 vanilla 物品表（固化抓包数据）。
+func ItemRegistryBody() []byte { return append([]byte(nil), itemRegistryData...) }
 
-// CreativeContentBody 生成空创造模式物品栏。
-func CreativeContentBody() []byte { return append(wire.PutUint32(nil, 0), 0) }
+// CreativeContentBody 返回完整创造模式物品栏（固化抓包数据）。
+func CreativeContentBody() []byte { return append([]byte(nil), creativeContentData...) }
 
-// CraftingDataBody 生成空配方表并清空客户端旧配方。
-func CraftingDataBody() []byte {
-	b := make([]byte, 0, 12)
-	for i := 0; i < 11; i++ {
-		b = wire.PutUint32(b, 0)
-	}
-	return append(b, 1)
-}
+// CraftingDataBody 返回完整配方表（固化抓包数据）。
+func CraftingDataBody() []byte { return append([]byte(nil), craftingData...) }
 
-// TrimDataBody 生成空盔甲纹饰表。
-func TrimDataBody() []byte { return append(wire.PutUint32(nil, 0), 0) }
+// TrimDataBody 返回完整盔甲纹饰表（固化抓包数据）。
+func TrimDataBody() []byte { return append([]byte(nil), trimData...) }
 
 // UnlockedRecipesBody 生成空已解锁配方表。
 func UnlockedRecipesBody() []byte {

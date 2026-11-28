@@ -152,17 +152,17 @@ func StartGameBody(worldName string, spawn [3]int32, eye [3]float32) []byte {
 	b = wire.PutString(b, "515bdb57-283b-3ef0-baa4-b6951e83398e") // MultiPlayerCorrelationID
 	b = append(b, 1)                                              // ServerAuthoritativeInventory
 	b = wire.PutString(b, CurrentVersion)
-	b = append(b, emptyNBT...)         // PropertyData
-	b = putU64(b, 0)                   // ServerBlockStateChecksum: 0 表示不校验
-	b = append(b, make([]byte, 16)...) // WorldTemplateID
-	b = append(b, 0)                   // ClientSideGeneration
-	b = append(b, 0)                   // UseBlockNetworkIDHashes
-	b = append(b, 1)                   // ServerAuthoritativeSound
-	b = append(b, 0)                   // ServerJoinInformation: 无
-	b = wire.PutString(b, "")
-	b = wire.PutString(b, "")
-	b = wire.PutString(b, "")
-	b = wire.PutString(b, "")
+	b = append(b, emptyNBT...)                        // PropertyData
+	b = putU64(b, 0)                                  // ServerBlockStateChecksum: 0 表示不校验
+	b = append(b, make([]byte, 16)...)                // WorldTemplateID
+	b = append(b, 0)                                  // ClientSideGeneration
+	b = append(b, 0)                                  // UseBlockNetworkIDHashes
+	b = append(b, 1)                                  // ServerAuthoritativeSound
+	b = append(b, 0)                                  // ServerJoinInformation: 无
+	b = wire.PutString(b, "gougomc-core")             // ServerID
+	b = wire.PutString(b, "")                         // ScenarioID
+	b = wire.PutString(b, "gougomc-superflat-0.12.0") // WorldID：变化以失效客户端旧世界缓存
+	b = wire.PutString(b, "")                         // OwnerID
 	return b
 }
 
